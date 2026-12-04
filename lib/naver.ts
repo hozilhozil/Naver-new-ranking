@@ -56,7 +56,7 @@ class HttpError extends Error {
 }
 
 /** 타임아웃 + 재시도(지수 백오프) + 문자셋 자동 판별(UTF-8 / EUC-KR) */
-async function fetchHtml(url: string, { timeoutMs = 8000, retries = 2 } = {}): Promise<string> {
+async function fetchHtml(url: string, { timeoutMs = 5000, retries = 1 } = {}): Promise<string> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const ctrl = new AbortController();
@@ -267,21 +267,38 @@ export async function getRanking({ date = null, force = false }: { date?: string
   return job;
 }
 
-async function collect(date: string | null): Promise<RankingResponse> {
+/**
+ * 랭킹 수집. budgetMs: 언론사별 페이지 수집에 쓸 전체 시간(웹 요청은 Vercel 60초 제한 때문에 40초),
+ * concurrency: 동시 요청 수. 아카이브 수집 스크립트는 더 긴 시간·낮은 동시성으로 호출합니다.
+ */
+export async function collect(
+  date: string | null,
+  { budgetMs = 40_000, concurrency = 8, delayMs = 0 }: { budgetMs?: number; concurrency?: number; delayMs?: number } = {}
+): Promise<RankingResponse> {
   const fetchedAt = new Date().toISOString();
-  const mainHtml = await fetchHtml(date ? `${MAIN_URL}?date=${date}` : MAIN_URL, { timeoutMs: 10000 });
+  const deadline = Date.now() + budgetMs;
+
+  const mainHtml = await fetchHtml(date ? `${MAIN_URL}?date=${date}` : MAIN_URL, { timeoutMs: 8000, retries: 1 });
   const { presses: mainPresses, aggregation } = parseMainPage(mainHtml, date);
-  if (mainPresses.length === 0) {
+  if (!mainPresses.length) {
     throw new Error("통합 랭킹 페이지에서 언론사를 찾지 못했습니다. 네이버 HTML 구조가 바뀌었을 수 있습니다.");
   }
 
   const errors: RankingResponse["errors"] = [];
 
-  // 언론사별 10위까지: 동시 6개 제한 + 요청 간 약간의 지연
-  const presses = await mapLimit(mainPresses, 6, async (p): Promise<PressRanking> => {
-    await sleep(Math.random() * 250);
+  // 언론사별 10위까지: 동시 요청 수 제한, 남은 시간이 없으면 통합 페이지 값으로 대체
+  const presses = await mapLimit(mainPresses, concurrency, async (p): Promise<PressRanking> => {
+    if (delayMs) await sleep(delayMs + Math.random() * delayMs);
+    const remaining = deadline - Date.now();
+    if (remaining < 1500) {
+      errors.push({ pressCode: p.pressCode, pressName: p.pressName, message: "시간 제한으로 건너뜀" });
+      return { ...p, source: "main" };
+    }
     try {
-      const html = await fetchHtml(pressUrl(p.pressCode, date));
+      const html = await fetchHtml(pressUrl(p.pressCode, date), {
+        timeoutMs: Math.min(5000, remaining - 500),
+        retries: remaining > 12_000 ? 1 : 0,
+      });
       const articles = parsePressPage(html, p.pressCode);
       if (articles.length >= Math.min(10, p.articles.length || 1)) {
         return { ...p, articles, source: "press" };
