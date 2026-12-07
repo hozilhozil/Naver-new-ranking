@@ -82,7 +82,11 @@ async function collectDay(date: string): Promise<GlobalDay> {
   let ok = 0;
   for (const q of GLOBAL_QUERIES) {
     try {
-      for (const it of await searchNews(dayQuery(q, date), "global")) all.set(it.title.toLowerCase(), it);
+      for (const it of await searchNews(dayQuery(q, date), "global")) {
+        // 주가 시세·종목 페이지는 기사가 아니므로 제외 (예: "LVMH ... (LVMUY) Stock Price")
+        if (/stock price|stock quote|share price|\([A-Z]{3,6}\)\s*stock/i.test(it.title)) continue;
+        all.set(it.title.toLowerCase(), it);
+      }
       ok++;
     } catch (err) {
       console.warn(`  ✗ 해외 검색 실패 (${q}): ${(err as Error).message}`);

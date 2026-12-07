@@ -21,7 +21,7 @@ export const GLOBAL_ENTITIES: GlobalEntity[] = [
   E("명품", ["루이비통", "루이 비통"], ["Louis Vuitton", "LV"]),
   E("명품", "에르메스", ["Hermès", "Hermes", "Birkin"]),
   E("명품", "디올", "Dior"),
-  E("명품", "구찌", "Gucci"),
+  E("명품", "구찌", "Gucci", ["Gucci Westman"]),
   E("명품", "프라다", "Prada"),
   E("명품", "미우미우", "Miu Miu"),
   E("명품", "버버리", "Burberry"),
@@ -70,7 +70,7 @@ export const GLOBAL_ENTITIES: GlobalEntity[] = [
   E("SPA·리테일", "슈프림", "Supreme", ["Supreme Court", "supreme leader"]),
   E("SPA·리테일", "스투시", ["Stüssy", "Stussy"]),
   // 스포츠·아웃도어
-  E("스포츠·아웃도어", "나이키", "Nike"),
+  E("스포츠·아웃도어", "나이키", "Nike", ["Nike Cycling", "Nike Cycling Team"]),
   E("스포츠·아웃도어", "아디다스", "Adidas"),
   E("스포츠·아웃도어", "푸마", "Puma"),
   E("스포츠·아웃도어", "뉴발란스", "New Balance"),
