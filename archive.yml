@@ -1,0 +1,91 @@
+name: 랭킹 아카이브
+
+on:
+  schedule:
+    - cron: "37 15 * * *" # 매일 00:37 (한국시간) — 어제 랭킹 저장 + 과거 60일씩 자동 채우기
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "backfill=과거 채우기 / daily=어제 저장 / reindex=주제 키워드 재적용 / bylines=기자명 채우기 / date=특정 날짜"
+        type: choice
+        default: backfill
+        options: [backfill, daily, reindex, bylines, date]
+      batches:
+        description: "backfill 반복 횟수 (1회 = 20일치)"
+        default: "20"
+      date:
+        description: "mode=date 일 때 날짜 (예: 2025-03-01)"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ranking-archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: 수집 및 저장
+        env:
+          MODE: ${{ github.event_name == 'schedule' && 'scheduled' || inputs.mode }}
+          BATCHES: ${{ github.event_name == 'schedule' && '3' || inputs.batches }}
+          ONE_DATE: ${{ inputs.date }}
+        run: |
+          git config user.name "ranking-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # data/ 변경분을 커밋·푸시. 바뀐 게 없으면 1을 반환
+          save() {
+            git add data
+            if git diff --cached --quiet; then return 1; fi
+            git commit -qm "data: $1"
+            git pull -q --rebase && git push -q
+          }
+
+          if [ "$MODE" = "scheduled" ] || [ "$MODE" = "daily" ]; then
+            npx tsx scripts/collect.ts daily || echo "::warning::어제 랭킹 저장 실패"
+            save "daily $(TZ=Asia/Seoul date -d yesterday +%F)" || true
+          fi
+
+          if [ "$MODE" = "scheduled" ] || [ "$MODE" = "backfill" ]; then
+            for i in $(seq 1 "$BATCHES"); do
+              if npx tsx scripts/collect.ts backfill --max 20; then
+                save "backfill $i/$BATCHES" || { echo "더 채울 날짜가 없습니다."; break; }
+              else
+                save "backfill $i/$BATCHES (partial)" || true
+                echo "::warning::연속 실패로 중단 — 다음 실행 때 이어서 채웁니다."
+                break
+              fi
+            done
+          fi
+
+          # 기자명: 매일 자동 300건, 수동 실행 시 반복 횟수 × 300건
+          if [ "$MODE" = "scheduled" ] || [ "$MODE" = "backfill" ] || [ "$MODE" = "bylines" ]; then
+            ROUNDS=1
+            if [ "$MODE" = "bylines" ]; then ROUNDS="$BATCHES"; fi
+            for i in $(seq 1 "$ROUNDS"); do
+              npx tsx scripts/collect.ts bylines --max 300 || true
+              save "bylines $i/$ROUNDS" || break
+            done
+          fi
+
+          if [ "$MODE" = "reindex" ]; then
+            npx tsx scripts/collect.ts reindex
+            save "reindex topics" || true
+          fi
+
+          if [ "$MODE" = "date" ]; then
+            npx tsx scripts/collect.ts date "$ONE_DATE"
+            save "date $ONE_DATE" || true
+          fi

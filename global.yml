@@ -1,0 +1,74 @@
+name: 글로벌 이슈 갭
+
+on:
+  schedule:
+    - cron: "13 16 * * *" # 매일 01:13 (한국시간) — 어제 해외 패션 이슈 수집 + 과거 30일씩 자동 채우기
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "backfill=과거 채우기(2025-01-01~) / daily=어제 수집 / date=특정 날짜"
+        type: choice
+        default: backfill
+        options: [backfill, daily, date]
+      batches:
+        description: "backfill 반복 횟수 (1회 = 15일치)"
+        default: "10"
+      date:
+        description: "mode=date 일 때 날짜 (예: 2025-03-01)"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ranking-archive # 랭킹 아카이브와 같은 그룹: 동시에 저장소에 쓰지 않도록 차례로 실행
+  cancel-in-progress: false
+
+jobs:
+  global:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: 수집 및 저장
+        env:
+          MODE: ${{ github.event_name == 'schedule' && 'scheduled' || inputs.mode }}
+          BATCHES: ${{ github.event_name == 'schedule' && '2' || inputs.batches }}
+          ONE_DATE: ${{ inputs.date }}
+        run: |
+          git config user.name "ranking-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          save() {
+            git add data
+            if git diff --cached --quiet; then return 1; fi
+            git commit -qm "data(global): $1"
+            git pull -q --rebase && git push -q
+          }
+
+          if [ "$MODE" = "scheduled" ] || [ "$MODE" = "daily" ]; then
+            npx tsx scripts/global.ts daily || echo "::warning::어제 글로벌 이슈 수집 실패"
+            save "daily" || true
+          fi
+
+          if [ "$MODE" = "scheduled" ] || [ "$MODE" = "backfill" ]; then
+            for i in $(seq 1 "$BATCHES"); do
+              if npx tsx scripts/global.ts backfill --max 15; then
+                save "backfill $i/$BATCHES" || { echo "더 채울 날짜가 없습니다."; break; }
+              else
+                save "backfill $i/$BATCHES (partial)" || true
+                echo "::warning::연속 실패로 중단 — 다음 실행 때 이어서 채웁니다."
+                break
+              fi
+            done
+          fi
+
+          if [ "$MODE" = "date" ]; then
+            npx tsx scripts/global.ts date "$ONE_DATE"
+            save "date $ONE_DATE" || true
+          fi
