@@ -1,0 +1,37 @@
+yaml
+name: 파일 정리 (1회용)
+
+# fix-files.zip 을 저장소 맨 위에 올리면 자동으로 실행됩니다.
+# app 폴더에 잘못 들어간 파일을 지우고, zip 안의 파일을 원래 폴더 구조대로 풀어 넣습니다.
+on:
+  push:
+    paths: ["fix-files.zip"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ranking-archive
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 폴더 구조 정리
+        run: |
+          if [ ! -f fix-files.zip ]; then echo "fix-files.zip 이 없어 할 일이 없습니다."; exit 0; fi
+          # app 폴더 바로 아래에는 page.tsx, layout.tsx, globals.css 만 남김 (api 폴더는 유지)
+          find app -maxdepth 1 -type f ! -name page.tsx ! -name layout.tsx ! -name globals.css -print -delete
+          # 맨 위에 잘못 올라간 설정 파일 정리
+          rm -fv archive.yml global.yml
+          unzip -o fix-files.zip -d .
+          rm -f fix-files.zip
+          git config user.name "ranking-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "파일 정리: 폴더 구조 복구" || { echo "바뀐 내용이 없습니다."; exit 0; }
+          git pull --rebase && git push
+          echo "정리 완료"
