@@ -1,0 +1,423 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { reporterRanking, type Reporter } from "@/lib/insights";
+import { downloadCsv, useFashionArchive, useLocalStore } from "@/lib/useFashionArchive";
+import { subscriberLabel } from "@/lib/subscribers";
+import { TONE_LABEL } from "@/lib/sentiment";
+
+const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
+
+export type Contact = { id: string; date: string; note: string; result: "대기" | "보도" | "미보도" };
+export const CONTACT_KEY = "naver-ranking:contacts";
+
+export function GradeBadge({ grade }: { grade: Reporter["grade"] }) {
+  const cls =
+    grade === "A" ? "bg-emerald-600 text-white" : grade === "B" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500";
+  return <span className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${cls}`}>{grade}</span>;
+}
+
+export function Chips({ items, tone = "slate" }: { items: [string, number][]; tone?: "slate" | "emerald" }) {
+  if (!items.length) return <span className="text-xs text-slate-400">—</span>;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {items.map(([k, n]) => (
+        <span
+          key={k}
+          className={`rounded px-1.5 py-0.5 text-[11px] ${tone === "emerald" ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-600"}`}
+        >
+          {k} <span className="opacity-60">{n}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** 기자 랭킹 계산 (플래너에서도 사용) */
+export function useReporters() {
+  const data = useFashionArchive();
+  const reporters = useMemo(() => (data.last ? reporterRanking(data.rows, data.last) : []), [data.rows, data.last]);
+  return { ...data, reporters };
+}
+
+export default function ReportersTab() {
+  const { loading, error, reporters, bylineCoverage, rows } = useReporters();
+  const [grade, setGrade] = useState<"전체" | "A" | "B" | "C">("전체");
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<"score" | "count" | "recent">("score");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [contacts] = useLocalStore<Contact[]>(CONTACT_KEY, []);
+
+  const list = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    return reporters
+      .filter((r) => grade === "전체" || r.grade === grade)
+      .filter(
+        (r) =>
+          !query ||
+          r.name.includes(query) ||
+          r.pressName.toLowerCase().includes(query) ||
+          r.keywords.some(([k]) => k.toLowerCase().includes(query)) ||
+          r.brands.some(([k]) => k.toLowerCase().includes(query)) ||
+          r.corners.some(([k]) => k.toLowerCase().includes(query))
+      )
+      .sort((a, b) =>
+        sort === "count" ? b.count - a.count : sort === "recent" ? (a.lastDate < b.lastDate ? 1 : -1) : b.score - a.score
+      );
+  }, [reporters, grade, q, sort]);
+
+  const gradeCount = (g: Reporter["grade"]) => reporters.filter((r) => r.grade === g).length;
+  const open = reporters.find((r) => r.id === openId) ?? null;
+  const contactCount = (id: string) => contacts.filter((c) => c.id === id).length;
+
+  function exportList() {
+    downloadCsv("A급기자_후보.csv", [
+      ["등급", "기자", "매체", "점수", "랭킹 기사", "Top3", "평균 순위", "최근 랭킹", "코너", "주력 키워드", "다룬 브랜드", "이랜드 기사(긍/부/중)", "최근 기사 URL"],
+      ...list.map((r) => [
+        r.grade,
+        r.name,
+        r.pressName,
+        r.score,
+        r.count,
+        r.top3,
+        r.avgRank.toFixed(1),
+        r.lastDate,
+        r.corners.map(([c]) => `[${c}]`).join(" "),
+        r.keywords.map(([k]) => k).join(", "),
+        r.brands.map(([k]) => k).join(", "),
+        `${r.elandTone.pos}/${r.elandTone.neg}/${r.elandTone.neu}`,
+        r.articles[0]?.url ?? "",
+      ]),
+    ]);
+  }
+
+  return (
+    <div>
+      <TabHeader
+        title="A급 기자 찾기"
+        desc="패션 랭킹 기사를 쓴 기자를 랭킹 진입 횟수·순위·매체 구독자 규모·최근 90일 활동·꾸준함·기획 코너 운영으로 점수화했습니다. 상위 10%가 A급, 다음 25%가 B급입니다."
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          {(["전체", "A", "B", "C"] as const).map((g) => (
+            <button
+              key={g}
+              onClick={() => setGrade(g)}
+              className={`rounded-full px-3 py-1 text-xs font-medium ${grade === g ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+            >
+              {g === "전체" ? `전체 ${reporters.length}` : `${g}급 ${gradeCount(g)}`}
+            </button>
+          ))}
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="기자·매체·키워드·브랜드·코너 검색"
+            className="w-64 rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+          />
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as typeof sort)}
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
+          >
+            <option value="score">점수순</option>
+            <option value="count">랭킹 기사 많은 순</option>
+            <option value="recent">최근 활동순</option>
+          </select>
+          <button onClick={exportList} disabled={!list.length} className="ml-auto rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            기자 목록 엑셀(CSV)
+          </button>
+          <button
+            onClick={() =>
+              downloadCsv("기자_연락기록.csv", [
+                ["날짜", "기자", "매체", "결과", "메모"],
+                ...contacts.map((c) => {
+                  const r = reporters.find((x) => x.id === c.id);
+                  const [name, code] = c.id.split("|");
+                  return [c.date, name, r?.pressName ?? code, c.result, c.note];
+                }),
+              ])
+            }
+            disabled={!contacts.length}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            연락 기록 내보내기 {contacts.length ? `(${contacts.length})` : ""}
+          </button>
+        </div>
+      </TabHeader>
+
+      <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
+        {loading && <p className="py-20 text-center text-sm text-slate-500">데이터를 불러오는 중…</p>}
+        {error && <Notice tone="red">불러오지 못했습니다: {error}</Notice>}
+        {!loading && !error && (
+          <>
+            <Notice tone={bylineCoverage < 0.8 ? "amber" : "slate"}>
+              저장된 패션 랭킹 기사 {rows.length.toLocaleString()}건 중 <b>{Math.round(bylineCoverage * 100)}%</b>의 기자명을 확인했습니다.
+              {bylineCoverage < 0.8 && " 기자명은 매일 자동으로 300건씩 채워지며, Actions에서 mode=bylines로 실행하면 더 빨리 채울 수 있습니다."}
+              {" "}기자 이메일은 공개 저장소에 쌓이지 않도록 저장하지 않습니다. 프로필의 &lsquo;최근 기사 원문&rsquo;에서 확인하세요.
+            </Notice>
+
+            {reporters.length === 0 ? (
+              <p className="py-16 text-center text-sm text-slate-500">아직 기자명이 수집되지 않았습니다. 다음 자동 수집 후 다시 확인해 주세요.</p>
+            ) : (
+              <>
+                {/* A급 카드 */}
+                {grade !== "B" && grade !== "C" && !q && (
+                  <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                    {reporters
+                      .filter((r) => r.grade === "A")
+                      .slice(0, 8)
+                      .map((r, i) => (
+                        <button
+                          key={r.id}
+                          onClick={() => setOpenId(r.id)}
+                          className="rounded-xl border border-emerald-200 bg-white p-4 text-left shadow-sm transition hover:border-emerald-400 hover:shadow"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-emerald-600">#{i + 1}</span>
+                            <span className="text-base font-bold">{r.name}</span>
+                            <span className="text-sm text-slate-500">{r.pressName}</span>
+                            <span className="ml-auto text-xs text-slate-400">{r.score}점</span>
+                          </div>
+                          <p className="mt-1 text-xs text-slate-500">
+                            랭킹 {r.count}건 · Top3 {r.top3}건 · 평균 {r.avgRank.toFixed(1)}위 · 최근 {r.lastDate.slice(5).replace("-", ".")}
+                          </p>
+                          <div className="mt-2">
+                            <Chips items={r.keywords.slice(0, 5)} tone="emerald" />
+                          </div>
+                          {r.corners.length > 0 && <p className="mt-2 truncate text-xs text-slate-500">코너 {r.corners.map(([c]) => `[${c}]`).join(" ")}</p>}
+                        </button>
+                      ))}
+                  </div>
+                )}
+
+                {/* 전체 표 */}
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+                  <table className="w-full min-w-[1000px] text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2.5">등급</th>
+                        <th className="px-3 py-2.5">기자 · 매체</th>
+                        <th className="px-3 py-2.5 text-right">점수</th>
+                        <th className="px-3 py-2.5 text-right">랭킹 기사</th>
+                        <th className="px-3 py-2.5 text-right">Top3</th>
+                        <th className="px-3 py-2.5 text-right">평균 순위</th>
+                        <th className="px-3 py-2.5">최근 랭킹</th>
+                        <th className="px-3 py-2.5">주력 키워드</th>
+                        <th className="px-3 py-2.5">이랜드 기사</th>
+                        <th className="px-3 py-2.5">연락</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {list.map((r) => (
+                        <tr key={r.id} onClick={() => setOpenId(r.id)} className="cursor-pointer hover:bg-slate-50">
+                          <td className="px-3 py-2.5"><GradeBadge grade={r.grade} /></td>
+                          <td className="px-3 py-2.5">
+                            <span className="font-semibold">{r.name}</span> <span className="text-slate-500">{r.pressName}</span>
+                            {subscriberLabel(r.pressName) && <span className="ml-1 text-[11px] text-emerald-700">구독 {subscriberLabel(r.pressName)}</span>}
+                            {r.corners.length > 0 && <div className="truncate text-[11px] text-slate-400">{r.corners.slice(0, 2).map(([c]) => `[${c}]`).join(" ")}</div>}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{r.score}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{r.count}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{r.top3}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{r.avgRank.toFixed(1)}</td>
+                          <td className="px-3 py-2.5 tabular-nums text-slate-600">{r.lastDate.replaceAll("-", ".")}</td>
+                          <td className="px-3 py-2.5"><Chips items={r.keywords.slice(0, 3)} /></td>
+                          <td className="px-3 py-2.5 text-xs tabular-nums">
+                            {r.elandTone.pos + r.elandTone.neg + r.elandTone.neu === 0 ? (
+                              <span className="text-slate-400">—</span>
+                            ) : (
+                              <>
+                                <span className="text-sky-700">긍{r.elandTone.pos}</span> <span className="text-rose-700">부{r.elandTone.neg}</span>{" "}
+                                <span className="text-slate-500">중{r.elandTone.neu}</span>
+                              </>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-xs text-slate-500">{contactCount(r.id) ? `${contactCount(r.id)}회` : ""}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </div>
+
+      {open && <ReporterDrawer reporter={open} onClose={() => setOpenId(null)} />}
+    </div>
+  );
+}
+
+/* ---------------- 기자 프로필 (오른쪽 패널) ---------------- */
+export function ReporterDrawer({ reporter: r, onClose }: { reporter: Reporter; onClose: () => void }) {
+  const [contacts, setContacts] = useLocalStore<Contact[]>(CONTACT_KEY, []);
+  const mine = contacts.filter((c) => c.id === r.id).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const [date, setDate] = useState(() => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10));
+  const [note, setNote] = useState("");
+  const [result, setResult] = useState<Contact["result"]>("대기");
+  const maxDay = Math.max(1, ...r.weekday);
+  const toneTotal = r.tone.pos + r.tone.neg + r.tone.neu || 1;
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30" onClick={onClose}>
+      <div className="h-full w-full max-w-xl overflow-y-auto bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="sticky top-0 z-10 flex items-start gap-3 border-b border-slate-200 bg-white px-5 py-4">
+          <GradeBadge grade={r.grade} />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-lg font-bold">
+              {r.name} <span className="text-base font-normal text-slate-500">{r.pressName}</span>
+            </h2>
+            <p className="text-xs text-slate-500">
+              {r.score}점 · 랭킹 {r.count}건 · Top3 {r.top3}건 · 평균 {r.avgRank.toFixed(1)}위 · 최근 90일 {r.recent90}건 · {r.weeks}개 주에 걸쳐 활동
+            </p>
+          </div>
+          <button onClick={onClose} className="rounded-md px-2 py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">✕</button>
+        </div>
+
+        <div className="space-y-5 px-5 py-4">
+          {r.articles[0] && (
+            <a
+              href={r.articles[0].url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 hover:bg-emerald-100"
+            >
+              연락처(이메일)는 최근 기사 원문 하단에서 확인 → <span className="font-medium">{r.articles[0].title}</span>
+            </a>
+          )}
+
+          <Section title="주력 키워드"><Chips items={r.keywords} tone="emerald" /></Section>
+          <Section title="다룬 브랜드"><Chips items={r.brands} /></Section>
+          <Section title="코너 · 말머리"><Chips items={r.corners.map(([c, n]) => [`[${c}]`, n] as [string, number])} /></Section>
+
+          <div className="grid grid-cols-2 gap-4">
+            <Section title="랭킹 기사 요일">
+              <div className="flex h-20 items-end gap-1.5">
+                {r.weekday.map((n, i) => (
+                  <div key={i} className="flex flex-1 flex-col items-center gap-1" title={`${WEEKDAY[i]}요일 ${n}건`}>
+                    <div className="w-full rounded-t bg-emerald-500" style={{ height: `${(n / maxDay) * 56}px`, minHeight: n ? 3 : 0 }} />
+                    <span className="text-[10px] text-slate-500">{WEEKDAY[i]}</span>
+                  </div>
+                ))}
+              </div>
+            </Section>
+            <Section title="논조">
+              {(["pos", "neg", "neu"] as const).map((t) => (
+                <div key={t} className="mb-1 flex items-center gap-2 text-xs">
+                  <span className="w-8 text-slate-500">{TONE_LABEL[t]}</span>
+                  <div className="h-2 flex-1 overflow-hidden rounded bg-slate-100">
+                    <div
+                      className={t === "pos" ? "h-full bg-sky-500" : t === "neg" ? "h-full bg-rose-500" : "h-full bg-slate-400"}
+                      style={{ width: `${(r.tone[t] / toneTotal) * 100}%` }}
+                    />
+                  </div>
+                  <span className="w-6 text-right tabular-nums text-slate-600">{r.tone[t]}</span>
+                </div>
+              ))}
+              <p className="mt-1 text-[11px] text-slate-500">
+                이랜드 기사: 긍{r.elandTone.pos} · 부{r.elandTone.neg} · 중{r.elandTone.neu}
+              </p>
+            </Section>
+          </div>
+
+          <Section title={`연락 기록 (${mine.length})`}>
+            <p className="mb-2 text-[11px] text-slate-400">이 브라우저에만 저장됩니다. 상단 &lsquo;연락 기록 내보내기&rsquo;로 백업하세요.</p>
+            <div className="flex flex-wrap gap-1.5">
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="rounded-md border border-slate-300 px-2 py-1 text-sm" />
+              <select value={result} onChange={(e) => setResult(e.target.value as Contact["result"])} className="rounded-md border border-slate-300 px-2 py-1 text-sm">
+                <option>대기</option>
+                <option>보도</option>
+                <option>미보도</option>
+              </select>
+              <input
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="피칭 소재·메모"
+                className="min-w-40 flex-1 rounded-md border border-slate-300 px-2 py-1 text-sm"
+              />
+              <button
+                disabled={!note.trim()}
+                onClick={() => {
+                  setContacts((cur) => [...cur, { id: r.id, date, note: note.trim(), result }]);
+                  setNote("");
+                }}
+                className="rounded-md bg-emerald-600 px-3 py-1 text-sm font-medium text-white disabled:opacity-40"
+              >
+                추가
+              </button>
+            </div>
+            {mine.length > 0 && (
+              <ul className="mt-2 divide-y divide-slate-100 rounded-md border border-slate-200">
+                {mine.map((c, i) => (
+                  <li key={i} className="flex items-center gap-2 px-2.5 py-1.5 text-sm">
+                    <span className="tabular-nums text-xs text-slate-500">{c.date.replaceAll("-", ".")}</span>
+                    <span
+                      className={`rounded px-1.5 text-[11px] ${c.result === "보도" ? "bg-emerald-50 text-emerald-700" : c.result === "미보도" ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-600"}`}
+                    >
+                      {c.result}
+                    </span>
+                    <span className="flex-1">{c.note}</span>
+                    <button
+                      onClick={() => setContacts((cur) => cur.filter((x) => x !== c))}
+                      className="text-xs text-slate-400 hover:text-rose-600"
+                    >
+                      삭제
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+
+          <Section title={`랭킹 기사 (${r.articles.length})`}>
+            <ul className="divide-y divide-slate-100">
+              {r.articles.map((a) => (
+                <li key={a.url + a.date}>
+                  <a href={a.url} target="_blank" rel="noopener noreferrer" className="group flex gap-2 py-2 text-sm">
+                    <span className="w-16 shrink-0 text-xs tabular-nums text-slate-400">{a.date.slice(2).replaceAll("-", ".")}</span>
+                    <span className={`w-8 shrink-0 text-xs font-bold ${a.rank <= 3 ? "text-emerald-600" : "text-slate-400"}`}>{a.rank}위</span>
+                    <span className="text-slate-700 group-hover:underline">{a.title}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- 공통 조각 ---------------- */
+export function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <h3 className="mb-1.5 text-xs font-semibold text-slate-500">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+export function Notice({ tone, children }: { tone: "amber" | "red" | "slate"; children: React.ReactNode }) {
+  const cls =
+    tone === "amber"
+      ? "border-amber-200 bg-amber-50 text-amber-800"
+      : tone === "red"
+        ? "border-red-200 bg-red-50 text-red-700"
+        : "border-slate-200 bg-white text-slate-600";
+  return <div className={`mb-4 rounded-lg border px-4 py-3 text-sm ${cls}`}>{children}</div>;
+}
+
+export function TabHeader({ title, desc, children }: { title: string; desc: string; children?: React.ReactNode }) {
+  return (
+    <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur">
+      <div className="mx-auto max-w-[1600px] space-y-3 px-4 py-4 sm:px-6">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight">{title}</h1>
+          <p className="mt-0.5 text-xs text-slate-500">{desc}</p>
+        </div>
+        {children}
+      </div>
+    </header>
+  );
+}
