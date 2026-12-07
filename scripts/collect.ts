@@ -11,7 +11,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { collect, fetchHtml } from "../lib/naver";
-import { parseBylines } from "../lib/byline";
+import { bylineDebug, parseBylines } from "../lib/byline";
 import { TOPICS, matchTopic } from "../lib/topics";
 import {
   bylinePath,
@@ -74,6 +74,8 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
   for (const r of rows) byMonth.set(r[0].slice(0, 7), [...(byMonth.get(r[0].slice(0, 7)) ?? []), r]);
   let done = 0;
   let failStreak = 0;
+  let found = 0;
+  const misses: unknown[] = []; // 기자명을 못 찾은 기사의 페이지 구조 (원인 파악용, 최대 8건)
   for (const [month, list] of byMonth) {
     const file = await readJson<BylineFile>(bylinePath(month), {});
     let changed = false;
@@ -84,6 +86,8 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
       try {
         const html = await fetchHtml(`https://n.news.naver.com/article/${code}/${aid}`, { timeoutMs: 8000, retries: 1 });
         file[key] = parseBylines(html);
+        if (file[key].length) found++;
+        else if (misses.length < 8) misses.push({ key, ...bylineDebug(html) });
         changed = true;
         done++;
         failStreak = 0;
@@ -99,6 +103,10 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
     }
     if (changed) await writeJson(bylinePath(month), file);
     if (done >= max) break;
+  }
+  if (done) {
+    console.log(`  기자명 확인 ${found}/${done}건 (${Math.round((found / done) * 100)}%)`);
+    if (misses.length) await writeJson("debug/byline-misses.json", { at: new Date().toISOString(), found, done, misses });
   }
   return done;
 }

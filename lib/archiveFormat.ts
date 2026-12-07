@@ -31,7 +31,8 @@ export const aidOf = (url: string) => /\/article\/\d{3}\/(\d{10})/.exec(url)?.[1
 
 /** 기자명: { "언론사코드/기사번호": ["홍길동", ...] } — 월별 파일 */
 export type BylineFile = Record<string, string[]>;
-export const bylinePath = (month: string) => `bylines/${month}.json`; // month = YYYY-MM
+// v2: 판별 방식을 보강하면서 저장 위치를 새로 시작 (예전 bylines/ 폴더는 쓰지 않음)
+export const bylinePath = (month: string) => `bylines2/${month}.json`; // month = YYYY-MM
 
 export const dailyPath = (date: string) => `daily/${date.slice(0, 4)}/${date}.json`;
 export const topicPath = (topic: string, month: string) => `topics/${topic}/${month}.json`; // month = YYYY-MM
