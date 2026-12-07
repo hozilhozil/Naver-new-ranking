@@ -23,11 +23,15 @@ export type TopicRow = [string, string, number, string, string];
 /** 기간별 주제 조회 API 응답 항목 */
 export type TopicItem = { date: string; pressCode: string; pressName: string; rank: number; title: string; url: string };
 
-export type IndexFile = { updatedAt: string; dates: string[]; skipped: string[] };
+export type IndexFile = { updatedAt: string; dates: string[]; skipped: string[]; notFound?: string[] };
 export type PressesFile = Record<string, { n: string; logo: string | null }>;
 
 export const articleUrl = (code: string, aid: string) => `https://n.news.naver.com/article/${code}/${aid}`;
 export const aidOf = (url: string) => /\/article\/\d{3}\/(\d{10})/.exec(url)?.[1] ?? "";
+
+/** 기자명: { "언론사코드/기사번호": ["홍길동", ...] } — 월별 파일 */
+export type BylineFile = Record<string, string[]>;
+export const bylinePath = (month: string) => `bylines/${month}.json`; // month = YYYY-MM
 
 export const dailyPath = (date: string) => `daily/${date.slice(0, 4)}/${date}.json`;
 export const topicPath = (topic: string, month: string) => `topics/${topic}/${month}.json`; // month = YYYY-MM

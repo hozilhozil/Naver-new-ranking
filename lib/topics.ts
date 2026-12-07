@@ -3,13 +3,17 @@
 // 키워드를 추가·삭제한 뒤에는 GitHub Actions의 '랭킹 아카이브' 워크플로를 mode=reindex 로 한 번 실행하면
 // 과거 기간 데이터에도 바뀐 키워드가 반영됩니다.
 
-export type TopicId = "fashion";
+import { isCornerArticle } from "./corner";
+import { mentionsAnyBrand } from "./brands";
+
+export type TopicId = "fashion" | "corner";
 
 type TopicDef = {
   id: TopicId;
   label: string;
   include: string[]; // 하나라도 포함되면 해당 주제
   exclude: string[]; // 포함되면 제외 (오탐 방지)
+  match?: (title: string) => boolean; // 키워드 대신 직접 판별할 때
 };
 
 export const TOPICS: TopicDef[] = [
@@ -17,25 +21,26 @@ export const TOPICS: TopicDef[] = [
     id: "fashion",
     label: "패션",
     include: [
-      // 업계·유통
-      "패션", "의류", "어패럴", "SPA", "편집숍", "아울렛", "무신사", "에이블리", "지그재그", "W컨셉", "29CM",
-      "한섬", "삼성물산 패션", "신세계인터내셔날", "LF", "F&F", "코오롱FnC", "이랜드",
-      // 브랜드
-      "스파오", "미쏘", "로엠", "후아유", "뉴발란스", "유니클로", "자라", "탑텐", "H&M", "나이키", "아디다스",
-      "푸마", "아식스", "호카", "노스페이스", "디스커버리", "젝시믹스", "안다르", "샤넬", "루이비통", "에르메스",
-      "디올", "구찌", "프라다", "버버리", "몽클레르", "셀린느", "발렌시아가", "명품",
-      // 품목
-      "패딩", "다운재킷", "롱코트", "트렌치코트", "코트 ", "재킷", "자켓", "니트", "카디건", "청바지", "데님",
-      "원피스", "레깅스", "속옷", "란제리", "운동화", "스니커즈", "신발", "구두", "부츠", "가방", "핸드백",
-      "주얼리", "액세서리", "선글라스", "시계",
+      // 업계 (브랜드명은 lib/brands.ts 사전으로 따로 판별)
+      "패션", "의류", "어패럴", "SPA", "편집숍", "아울렛", "명품",
+      // 품목 ('가방'·'시계'·'신발'처럼 단독으로는 애매한 단어는 패션 맥락 표현만)
+      "패딩", "다운재킷", "경량패딩", "롱코트", "트렌치코트", "니트", "카디건", "청바지", "데님", "원피스",
+      "레깅스", "란제리", "운동화", "스니커즈", "러닝화", "명품백", "핸드백", "명품 가방", "명품 시계",
+      "손목시계", "주얼리", "선글라스", "아우터", "셋업", "플리스", "후리스",
       // 스타일·화제
       "공항패션", "공항룩", "데일리룩", "하객룩", "출근룩", "착장", "OOTD", "패션위크", "런웨이", "컬렉션",
       "앰배서더", "화보", "스타일링", "코디",
     ],
-    exclude: [
-      "코트디부아르", "테니스 코트", "농구 코트", "배구 코트", "아이스링크", "자라니", "자라는", "자라나",
-      "자라서", "자라고", "LFP", "LF쏘나타", "LH", "시계열", "시계탑", "역시계",
-    ],
+    // 정치·사건 맥락에서 명품이 언급되는 기사는 패션으로 보지 않음
+    exclude: ["코트디부아르", "K2 전차", "발명품", "화보면", "김건희", "통일교", "매관매직", "청탁", "뇌물", "수수 의혹"],
+  },
+  {
+    // 제목에 [코너명]이 들어간 기자 기획 코너기사 (판별 규칙은 lib/corner.ts)
+    id: "corner",
+    label: "코너기사",
+    include: [],
+    exclude: [],
+    match: isCornerArticle,
   },
 ];
 
@@ -48,8 +53,10 @@ export const TOPIC_LABEL: Record<TopicId, string> = Object.fromEntries(TOPICS.ma
 export function matchTopic(title: string, topic: TopicId): boolean {
   const def = TOPICS.find((t) => t.id === topic);
   if (!def) return false;
+  if (def.match) return def.match(title);
   const t = ` ${title} `;
   if (def.exclude.some((w) => t.includes(w))) return false;
+  if (topic === "fashion" && mentionsAnyBrand(title)) return true; // 패션 브랜드 언급 기사는 패션으로
   return def.include.some((w) => (/^[A-Za-z&0-9 ]+$/.test(w) ? matchLatin(t, w) : t.includes(w)));
 }
 

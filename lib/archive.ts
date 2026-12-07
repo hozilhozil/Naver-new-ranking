@@ -5,8 +5,8 @@
 // 저장소 위치: 환경변수 DATA_REPO("소유자/저장소") → 없으면 Vercel이 자동으로 넣어 주는 Git 정보 사용.
 // 비공개 저장소라면 Vercel 환경변수에 GITHUB_TOKEN(읽기 권한)을 넣으면 됩니다.
 
-import type { DailyFile, IndexFile, PressesFile, TopicRow } from "./archiveFormat";
-import { dailyPath, topicPath } from "./archiveFormat";
+import type { BylineFile, DailyFile, IndexFile, PressesFile, TopicRow } from "./archiveFormat";
+import { bylinePath, dailyPath, topicPath } from "./archiveFormat";
 
 function repo() {
   const fromEnv = process.env.DATA_REPO;
@@ -41,6 +41,12 @@ export const readPresses = async () => (await readData<PressesFile>("presses.jso
 export const readDay = (date: string) => readData<DailyFile>(dailyPath(date), 86400);
 export const readTopicMonth = async (topic: string, month: string) =>
   (await readData<TopicRow[]>(topicPath(topic, month), 3600)) ?? [];
+
+export const readGlobalIndex = () => readData<import("./globalFormat").GlobalIndex>("global/index.json", 300);
+export const readGlobalMonth = async (month: string) =>
+  (await readData<import("./globalFormat").GlobalMonth>(`global/${month}.json`, 1800)) ?? {};
+
+export const readBylineMonth = async (month: string) => (await readData<BylineFile>(bylinePath(month), 3600)) ?? {};
 
 /** from~to(YYYY-MM-DD) 사이의 월 목록 */
 export function monthsBetween(from: string, to: string): string[] {

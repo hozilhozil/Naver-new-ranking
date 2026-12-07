@@ -56,7 +56,7 @@ class HttpError extends Error {
 }
 
 /** 타임아웃 + 재시도(지수 백오프) + 문자셋 자동 판별(UTF-8 / EUC-KR) */
-async function fetchHtml(url: string, { timeoutMs = 5000, retries = 1 } = {}): Promise<string> {
+export async function fetchHtml(url: string, { timeoutMs = 5000, retries = 1 } = {}): Promise<string> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const ctrl = new AbortController();

@@ -4,14 +4,18 @@
 //   npx tsx scripts/collect.ts backfill --max 20      2024-01-01 이후 비어 있는 날짜를 최근 것부터 최대 20일 채움
 //   npx tsx scripts/collect.ts date 2025-03-01        특정 날짜 저장(덮어쓰기)
 //   npx tsx scripts/collect.ts reindex                topics.ts 키워드가 바뀌었을 때 주제 파일 전체 재생성
+//   npx tsx scripts/collect.ts bylines --max 300      저장된 패션 기사 중 기자명이 없는 기사 최대 300건 수집
 //
 // 결과는 data/ 폴더에 쓰고, 커밋·푸시는 워크플로가 합니다.
 
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { collect } from "../lib/naver";
+import { collect, fetchHtml } from "../lib/naver";
+import { parseBylines } from "../lib/byline";
 import { TOPICS, matchTopic } from "../lib/topics";
 import {
+  bylinePath,
+  type BylineFile,
   dailyPath,
   toDaily,
   topicPath,
@@ -63,6 +67,51 @@ async function updateTopicsForDay(day: DailyFile) {
   }
 }
 
+/* ---------- 기자명 수집 (패션 주제 기사만) ---------- */
+// 이미 수집한 기사는 건너뜀. 기자명을 못 찾은 기사도 빈 배열로 기록해 다시 요청하지 않음.
+async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number> {
+  const byMonth = new Map<string, TopicRow[]>();
+  for (const r of rows) byMonth.set(r[0].slice(0, 7), [...(byMonth.get(r[0].slice(0, 7)) ?? []), r]);
+  let done = 0;
+  let failStreak = 0;
+  for (const [month, list] of byMonth) {
+    const file = await readJson<BylineFile>(bylinePath(month), {});
+    let changed = false;
+    for (const [, code, , , aid] of list) {
+      const key = `${code}/${aid}`;
+      if (key in file) continue;
+      if (done >= max) break;
+      try {
+        const html = await fetchHtml(`https://n.news.naver.com/article/${code}/${aid}`, { timeoutMs: 8000, retries: 1 });
+        file[key] = parseBylines(html);
+        changed = true;
+        done++;
+        failStreak = 0;
+      } catch (err) {
+        console.warn(`  ✗ 기자명 ${key}  ${(err as Error).message}`);
+        if (++failStreak >= 5) {
+          console.error("기자명 수집 연속 실패 — 이번 실행은 여기서 멈춥니다.");
+          if (changed) await writeJson(bylinePath(month), file);
+          return done;
+        }
+      }
+      await pause(400 + Math.random() * 400);
+    }
+    if (changed) await writeJson(bylinePath(month), file);
+    if (done >= max) break;
+  }
+  return done;
+}
+
+async function bylinesBackfill(max: number) {
+  const dir = join(DATA, "topics", "fashion");
+  const files = (await readdir(dir).catch(() => [] as string[])).sort().reverse(); // 최근 달부터
+  const rows: TopicRow[] = [];
+  for (const f of files) rows.push(...(await readJson<TopicRow[]>(`topics/fashion/${f}`, [])));
+  const n = await collectBylines(rows, max);
+  console.log(`✓ 기자명 ${n}건 수집`);
+}
+
 /* ---------- 하루치 수집·저장 ---------- */
 async function saveDate(date: string) {
   const r = await collect(date.replaceAll("-", ""), { budgetMs: 4 * 60_000, concurrency: 4, delayMs: 150 });
@@ -75,6 +124,10 @@ async function saveDate(date: string) {
 
   await updateTopicsForDay(day);
 
+  // 그날 패션 기사의 기자명 수집
+  const fashionRows = (await readJson<TopicRow[]>(topicPath("fashion", date.slice(0, 7)), [])).filter((r) => r[0] === date);
+  const nBy = await collectBylines(fashionRows);
+
   const idx = await readJson<IndexFile>("index.json", { updatedAt: "", dates: [], skipped: [] });
   idx.dates = [...new Set([...idx.dates, date])].sort();
   idx.skipped = idx.skipped.filter((d) => d !== date);
@@ -82,19 +135,23 @@ async function saveDate(date: string) {
   await writeJson("index.json", idx);
 
   const full = day.p.filter((p) => p.s === "p").length;
-  console.log(`✓ ${date}  언론사 ${day.p.length}곳 (10위까지 ${full}곳)  오류 ${r.errors.length}건`);
+  console.log(`✓ ${date}  언론사 ${day.p.length}곳 (10위까지 ${full}곳)  오류 ${r.errors.length}건  기자명 ${nBy}건`);
 }
 
-async function markSkipped(date: string) {
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// 네이버에 그 날짜 페이지 자체가 없는 경우(HTTP 404)만 기록해 다시 시도하지 않음
+async function markNotFound(date: string) {
   const idx = await readJson<IndexFile>("index.json", { updatedAt: "", dates: [], skipped: [] });
-  idx.skipped = [...new Set([...idx.skipped, date])].sort();
+  idx.notFound = [...new Set([...(idx.notFound ?? []), date])].sort();
   await writeJson("index.json", idx);
 }
 
 /* ---------- 명령 ---------- */
 async function backfill(max: number) {
   const idx = await readJson<IndexFile>("index.json", { updatedAt: "", dates: [], skipped: [] });
-  const have = new Set([...idx.dates, ...idx.skipped]);
+  // 예전 버전이 'skipped'로 기록한 날짜는 일시 차단이었을 수 있으므로 다시 시도
+  const have = new Set([...idx.dates, ...(idx.notFound ?? [])]);
   const todo: string[] = [];
   for (let d = yesterday(); d >= START && todo.length < max; d = addDays(d, -1)) {
     if (!have.has(d)) todo.push(d);
@@ -105,20 +162,35 @@ async function backfill(max: number) {
   }
   let failStreak = 0;
   for (const d of todo) {
-    try {
-      await saveDate(d);
-      failStreak = 0;
-    } catch (err) {
-      const msg = (err as Error).message;
-      console.warn(`✗ ${d}  ${msg}`);
-      // 네이버에 해당 날짜 데이터가 없으면 건너뛴 날짜로 기록
-      if (/언론사를 찾지 못했습니다|HTTP 404/.test(msg)) await markSkipped(d);
-      if (++failStreak >= 3) {
-        console.error("연속 3일 실패 — 차단 가능성이 있어 이번 실행을 멈춥니다.");
-        process.exitCode = 1;
-        return;
+    let ok = false;
+    // 실패하면 30초·90초 쉬었다가 같은 날짜를 다시 시도 (일시적 차단 대비)
+    for (const wait of [0, 30_000, 90_000]) {
+      if (wait) {
+        console.warn(`  … ${wait / 1000}초 쉬고 ${d} 다시 시도`);
+        await pause(wait);
+      }
+      try {
+        await saveDate(d);
+        ok = true;
+        break;
+      } catch (err) {
+        const msg = (err as Error).message;
+        console.warn(`✗ ${d}  ${msg}`);
+        if (/HTTP 404/.test(msg)) {
+          await markNotFound(d);
+          ok = true; // 없는 날짜는 실패로 치지 않음
+          break;
+        }
       }
     }
+    if (ok) {
+      failStreak = 0;
+    } else if (++failStreak >= 3) {
+      console.error("연속 3일 실패 — 차단 가능성이 있어 이번 실행을 멈춥니다. 다음 실행 때 이어서 채웁니다.");
+      process.exitCode = 1;
+      return;
+    }
+    await pause(1500); // 날짜 사이 간격
   }
 }
 
@@ -159,6 +231,7 @@ async function main() {
   else if (cmd === "date") await saveDate(args[0]);
   else if (cmd === "backfill") await backfill(Number(opt("max") ?? 20));
   else if (cmd === "reindex") await reindex();
+  else if (cmd === "bylines") await bylinesBackfill(Number(opt("max") ?? 300));
   else throw new Error(`알 수 없는 명령: ${cmd}`);
 }
 
