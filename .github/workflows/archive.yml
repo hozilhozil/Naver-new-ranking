@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "backfill=과거 채우기 / daily=어제 저장 / reindex=주제 키워드 재적용 / date=특정 날짜"
+        description: "backfill=과거 채우기 / daily=어제 저장 / reindex=주제 키워드 재적용 / bylines=기자명 채우기 / date=특정 날짜"
         type: choice
         default: backfill
-        options: [backfill, daily, reindex, date]
+        options: [backfill, daily, reindex, bylines, date]
       batches:
         description: "backfill 반복 횟수 (1회 = 20일치)"
         default: "20"
@@ -67,6 +67,16 @@ jobs:
                 echo "::warning::연속 실패로 중단 — 다음 실행 때 이어서 채웁니다."
                 break
               fi
+            done
+          fi
+
+          # 기자명: 매일 자동 300건, 수동 실행 시 반복 횟수 × 300건
+          if [ "$MODE" = "scheduled" ] || [ "$MODE" = "backfill" ] || [ "$MODE" = "bylines" ]; then
+            ROUNDS=1
+            if [ "$MODE" = "bylines" ]; then ROUNDS="$BATCHES"; fi
+            for i in $(seq 1 "$ROUNDS"); do
+              npx tsx scripts/collect.ts bylines --max 300 || true
+              save "bylines $i/$ROUNDS" || break
             done
           fi
 
