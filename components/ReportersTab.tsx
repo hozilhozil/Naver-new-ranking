@@ -178,7 +178,7 @@ export default function ReportersTab() {
                             <span className="ml-auto text-xs text-slate-400">{r.score}점</span>
                           </div>
                           <p className="mt-1 text-xs text-slate-500">
-                            랭킹 {r.count}건 · Top3 {r.top3}건 · 평균 {r.avgRank.toFixed(1)}위 · 최근 {r.lastDate.slice(5).replace("-", ".")}
+                            랭킹 {r.count}건 · Top3 {r.top3}건 · 평균 최고 {r.avgRank.toFixed(1)}위 · 최근 {r.lastDate.slice(5).replace("-", ".")}
                           </p>
                           <div className="mt-2">
                             <Chips items={r.keywords.slice(0, 5)} tone="emerald" />
@@ -268,7 +268,7 @@ export function ReporterDrawer({ reporter: r, onClose }: { reporter: Reporter; o
               {r.name} <span className="text-base font-normal text-slate-500">{r.pressName}</span>
             </h2>
             <p className="text-xs text-slate-500">
-              {r.score}점 · 랭킹 {r.count}건 · Top3 {r.top3}건 · 평균 {r.avgRank.toFixed(1)}위 · 최근 90일 {r.recent90}건 · {r.weeks}개 주에 걸쳐 활동
+              {r.score}점 · 랭킹 기사 {r.count}건(중복 제외) · Top3 {r.top3}건 · 기사별 최고 순위 평균 {r.avgRank.toFixed(1)}위 · 최근 90일 {r.recent90}건 · {r.weeks}개 주에 걸쳐 활동
             </p>
           </div>
           <button onClick={onClose} className="rounded-md px-2 py-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">✕</button>
@@ -375,8 +375,11 @@ export function ReporterDrawer({ reporter: r, onClose }: { reporter: Reporter; o
                 <li key={a.url + a.date}>
                   <a href={a.url} target="_blank" rel="noopener noreferrer" className="group flex gap-2 py-2 text-sm">
                     <span className="w-16 shrink-0 text-xs tabular-nums text-slate-400">{a.date.slice(2).replaceAll("-", ".")}</span>
-                    <span className={`w-8 shrink-0 text-xs font-bold ${a.rank <= 3 ? "text-emerald-600" : "text-slate-400"}`}>{a.rank}위</span>
-                    <span className="text-slate-700 group-hover:underline">{a.title}</span>
+                    <span className={`w-14 shrink-0 text-xs font-bold ${a.rank <= 3 ? "text-emerald-600" : "text-slate-400"}`} title="여러 날 랭킹에 올랐으면 가장 높았던 순위">최고 {a.rank}위</span>
+                    <span className="text-slate-700 group-hover:underline">
+                      {a.title}
+                      {a.days > 1 && <span className="ml-1.5 text-[11px] text-slate-400">랭킹 {a.days}일</span>}
+                    </span>
                   </a>
                 </li>
               ))}

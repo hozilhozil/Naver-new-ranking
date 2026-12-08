@@ -60,10 +60,33 @@ export type Enriched = TopicItem & {
   tone: Tone;
   corners: string[];
   reporters: string[]; // '홍길동|언론사코드' 형식
+  days: number; // 랭킹에 오른 날 수 (같은 기사가 여러 날 랭킹에 오르면 1건으로 합치고 날 수만 셈)
 };
 
+/**
+ * 같은 기사(언론사코드+기사번호)가 여러 날 랭킹에 오르면 1건으로 합칩니다.
+ * 날짜는 처음 오른 날, 순위는 가장 높았던 순위, days는 랭킹에 머문 날 수.
+ */
+export function dedupeArticles(items: TopicItem[]): (TopicItem & { days: number })[] {
+  const map = new Map<string, TopicItem & { days: number; dates: Set<string> }>();
+  for (const it of items) {
+    const aid = /\/article\/\d{3}\/(\d{10})/.exec(it.url)?.[1];
+    const key = aid ? `${it.pressCode}/${aid}` : it.url || `${it.pressCode}|${it.title}`;
+    const cur = map.get(key);
+    if (!cur) {
+      map.set(key, { ...it, days: 1, dates: new Set([it.date]) });
+      continue;
+    }
+    cur.dates.add(it.date);
+    cur.days = cur.dates.size;
+    if (it.rank < cur.rank) cur.rank = it.rank;
+    if (it.date < cur.date) cur.date = it.date;
+  }
+  return [...map.values()].map(({ dates: _d, ...rest }) => rest);
+}
+
 export function enrich(items: TopicItem[], bylines: BylineFile): Enriched[] {
-  return items.map((it) => {
+  return dedupeArticles(items).map((it) => {
     const { year, week } = isoWeek(it.date);
     const brands = brandsIn(it.title);
     const aid = /\/article\/\d{3}\/(\d{10})/.exec(it.url)?.[1] ?? "";

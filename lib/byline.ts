@@ -17,7 +17,7 @@ const NOT_NAMES = new Set([
   "뉴스", "사진", "영상", "그래픽", "취재", "본사", "편집", "담당", "현지", "전문", "객원", "수석", "선임", "인턴", "수습",
   "사진부", "디지털", "온라인", "제공", "최고", "책임", "책임연구", "연구", "연구원", "위원", "논설", "해설", "대기",
   "기자", "특파", "산업부", "경제부", "사회부", "유통부", "생활", "문화부", "국제부", "정치부", "기획", "특별", "보도",
-  "공동", "종합", "단독", "속보", "통신", "일보", "신문", "방송", "매체", "경제", "산업", "데스크", "팀장", "부장", "차장",
+  "공동", "종합", "이메일", "메일", "문의", "제보", "저작권", "구독", "무단", "배포", "단독", "속보", "통신", "일보", "신문", "방송", "매체", "경제", "산업", "데스크", "팀장", "부장", "차장",
 ]);
 
 function push(arr: string[], n: string) {
@@ -76,6 +76,11 @@ export function parseBylines(html: string): string[] {
   });
   if (names.length) return names.slice(0, 4);
 
+  // ①-2 페이지 스크립트에 들어 있는 기자 정보 (기자 영역이 화면에서 나중에 그려지는 경우)
+  const keyRe = /["'](?:journalistName|journalist_name|reporterName|reporter_name|writerName|writer_name|bylineName|byline)["']\s*:\s*["']([가-힣]{2,4})(?:\s?기자)?["']/g;
+  for (const m of html.matchAll(keyRe)) push(names, m[1]);
+  if (names.length) return names.slice(0, 4);
+
   // ② 메타태그 · JSON-LD
   const metas = [
     'meta[property="dable:author"]',
@@ -105,11 +110,21 @@ export function parseBylines(html: string): string[] {
 
   // ③ 본문 끝 표기
   const body = $("#dic_area, #newsct_article, #articeBody, article").first().text() || $("body").text();
-  const tail = body.slice(-600);
+  // 방송사 기사 끝의 제보 안내('▷ 전화 … ▷ 이메일 …')는 이름이 아니므로 잘라냄
+  const cleanBody = body.replace(/(?:▷|☞|■)?\s*(?:전화|이메일|카카오톡|카톡|메일|제보)\s*[:：]?\s*[\w.+-]*@?[\w.-]*\s*/g, " ");
+  const tail = cleanBody.slice(-600);
+  // 방송 리포트 끝맺음: 'MBC뉴스 홍길동입니다'
+  const signOff = new RegExp(`(?:MBC|KBS|SBS|JTBC|YTN|MBN|TV조선|채널A|연합뉴스TV|OBS|뉴스)\\s?뉴스\\s?(${NAME})입니다`, "g");
+  for (const m of cleanBody.matchAll(signOff)) push(names, m[1]);
   for (const n of namesNearEmail(tail)) push(names, n);
   if (!names.length) for (const n of namesFrom(tail)) push(names, n);
-  // 본문 첫머리: '(서울=연합뉴스) 홍길동 기자 =', '[이데일리 홍길동 기자]'
-  if (!names.length) for (const n of namesFrom(body.replace(/\s+/g, " ").trim().slice(0, 160))) push(names, n);
+  // 본문 첫머리: '(서울=연합뉴스) 홍길동 기자 =', '[이데일리 홍길동 기자]' — 사진 설명이 앞에 붙는 경우가 많아 400자까지
+  const head = body.replace(/\s+/g, " ").trim().slice(0, 400);
+  if (!names.length) {
+    // '(부에노스아이레스=연합뉴스) 김선정 특파원' / '(서울=뉴스1) 홍길동 기자'
+    for (const m of head.matchAll(new RegExp(`=\\s?[가-힣A-Za-z0-9]+\\)\\s?(${NAME})(?![가-힣])`, "g"))) push(names, m[1]);
+  }
+  if (!names.length) for (const n of namesFrom(head)) push(names, n);
   return names.slice(0, 4);
 }
 
@@ -130,7 +145,16 @@ export function bylineDebug(html: string) {
     .get()
     .reduce<string[]>((acc, v, i, arr) => (i % 2 === 0 && /author|creator|writer|reporter/i.test(String(v)) ? [...acc, `${v}=${strip(String(arr[i + 1]))}`] : acc), []);
   const body = $("#dic_area, #newsct_article, article").first().text() || $("body").text();
+  // 원본 HTML에서 '기자'·journalist 주변 (본문 밖에 숨어 있는 기자 정보 확인용)
+  const rawHits: string[] = [];
+  for (const m of html.matchAll(/journalist|reporter|기자/g)) {
+    if (rawHits.length >= 8) break;
+    const i = m.index ?? 0;
+    const snip = strip(html.slice(Math.max(0, i - 80), i + 60)).replace(/<[^>]{0,200}>/g, " ");
+    if (/[가-힣]{2,4}\s?기자|journalist[^_]|reporter/.test(snip) && !rawHits.includes(snip)) rawHits.push(snip.slice(0, 160));
+  }
   return {
+    rawHits,
     title: strip($("title").text()).slice(0, 80),
     length: html.length,
     hasDicArea: $("#dic_area").length > 0,

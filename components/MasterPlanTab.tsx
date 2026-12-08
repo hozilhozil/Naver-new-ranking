@@ -9,7 +9,6 @@ import {
   ADDRESS_KEY,
   bookingDate,
   blankRow,
-  draftHeadline,
   FEATURE_TYPES,
   findAddress,
   generateMonth,
@@ -19,7 +18,7 @@ import {
   PR_TYPES,
   recommendReporters,
   STATUSES,
-  topicSentence,
+  writeDraft,
   weeksOfMonth,
   type AddressEntry,
   type PlannerPlan,
@@ -318,8 +317,7 @@ function PlanCard({
   function redraft(patch: Partial<PlanRow>) {
     const next = { ...r, ...patch };
     const b = brandByName(next.brand) ?? CORPORATE;
-    const h = draftHeadline(next.kind, next.type, b, next.keyword, next.month, next.source === "시즌 이벤트" ? next.keyword : undefined, next.source === "글로벌 갭");
-    onChange({ ...patch, title: h.title, subtitle: h.subtitle, topic: topicSentence(`${next.keyword || "[주제]"} 관련 시장·고객의 변화`, b) });
+    onChange({ ...patch, ...writeDraft({ kind: next.kind, type: next.type, brand: b, keyword: next.keyword, month: next.month, source: next.source }) });
   }
 
   return (

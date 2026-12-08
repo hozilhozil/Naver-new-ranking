@@ -75,6 +75,7 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
   let done = 0;
   let failStreak = 0;
   let found = 0;
+  let mobileHits = 0;
   const misses: unknown[] = []; // 기자명을 못 찾은 기사의 페이지 구조 (원인 파악용, 최대 8건)
   const samples: unknown[] = []; // 판별 결과와 상관없이 앞의 몇 건은 구조를 남김 (검증용)
   for (const [month, list] of byMonth) {
@@ -85,8 +86,16 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
       if (key in file) continue;
       if (done >= max) break;
       try {
-        const html = await fetchHtml(`https://n.news.naver.com/article/${code}/${aid}`, { timeoutMs: 8000, retries: 1 });
+        let html = await fetchHtml(`https://n.news.naver.com/article/${code}/${aid}`, { timeoutMs: 8000, retries: 1 });
         file[key] = parseBylines(html);
+        // 못 찾으면 모바일 기사 주소로 한 번 더 (기자 영역 구성이 다른 경우)
+        if (!file[key].length) {
+          try {
+            const m = await fetchHtml(`https://n.news.naver.com/mnews/article/${code}/${aid}`, { timeoutMs: 8000, retries: 0 });
+            const alt = parseBylines(m);
+            if (alt.length) { file[key] = alt; mobileHits++; } else html = m;
+          } catch { /* 무시 */ }
+        }
         if (samples.length < 4) samples.push({ key, names: file[key], ...bylineDebug(html) });
         if (file[key].length) found++;
         else if (misses.length < 8) misses.push({ key, ...bylineDebug(html) });
@@ -107,8 +116,8 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
     if (done >= max) break;
   }
   if (done) {
-    console.log(`  기자명 확인 ${found}/${done}건 (${Math.round((found / done) * 100)}%)`);
-    await writeJson("debug/byline-misses.json", { at: new Date().toISOString(), found, done, misses, samples });
+    console.log(`  기자명 확인 ${found}/${done}건 (${Math.round((found / done) * 100)}%) · 모바일 주소로 찾은 ${mobileHits}건`);
+    await writeJson("debug/byline-misses.json", { at: new Date().toISOString(), found, done, mobileHits, misses, samples });
   }
   return done;
 }

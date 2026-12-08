@@ -24,7 +24,7 @@ export const BRANDS: Brand[] = [
 
   // SPA
   { name: "유니클로", group: "SPA", names: ["유니클로", "UNIQLO"] },
-  { name: "자라", group: "SPA", names: ["자라", "ZARA"], exclude: ["자라는", "자라나", "자라서", "자라고", "자라며", "자라도", "자라야", "자라지", "자라온", "자란", "자라니", "자라섬", "자라 몰", "자라 왔", "자라났"] },
+  { name: "자라", group: "SPA", names: ["자라", "ZARA"], exclude: ["자라는", "자라나", "자라서", "자라고", "자라며", "자라도", "자라야", "자라지", "자라온", "자란", "자라니", "자라섬", "자라 몰", "자라 왔", "자라났", "계속 자라", "키 자라", "쑥쑥 자라", "잘 자라", "다 자라", "자라”", "자라\""] },
   { name: "H&M", group: "SPA", names: ["H&M", "에이치앤엠"] },
   { name: "탑텐", group: "SPA", names: ["탑텐", "TOPTEN"] },
   { name: "에잇세컨즈", group: "SPA", names: ["에잇세컨즈", "8SECONDS"] },
@@ -71,7 +71,7 @@ export const BRANDS: Brand[] = [
   { name: "미우미우", group: "명품", names: ["미우미우", "MIU MIU"] },
   { name: "펜디", group: "명품", names: ["펜디", "FENDI"] },
   { name: "까르띠에", group: "명품", names: ["까르띠에", "CARTIER"] },
-  { name: "티파니", group: "명품", names: ["티파니앤코", "티파니", "TIFFANY"] },
+  { name: "티파니", group: "명품", names: ["티파니앤코", "티파니", "TIFFANY"], exclude: ["소녀시대", "티파니 영", "티파니영", "콘서트", "솔로", "앨범"] },
   { name: "롤렉스", group: "명품", names: ["롤렉스", "ROLEX"] },
   { name: "불가리", group: "명품", names: ["불가리", "BVLGARI"], exclude: ["불가리아"] },
 
