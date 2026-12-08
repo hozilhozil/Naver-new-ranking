@@ -11,7 +11,12 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { collect, fetchHtml } from "../lib/naver";
-import { bylineDebug, parseBylines } from "../lib/byline";
+import { bylineDebug, journalistIds, parseBylines, parseJournalistPage } from "../lib/byline";
+
+// 기자명 판별 방식 버전 — 판별 로직을 고치면 올려서, 예전에 못 찾은 기사를 다시 시도
+const BYLINE_PARSER_VERSION = 5;
+const BYLINE_TRIED = "debug/byline-tried.json";
+const JOURNALISTS = "journalists.json";
 import { TOPICS, matchTopic } from "../lib/topics";
 import {
   bylinePath,
@@ -75,29 +80,48 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
   let done = 0;
   let failStreak = 0;
   let found = 0;
-  let mobileHits = 0;
+  let byId = 0;
+  // 이름을 못 찾은 기사는 판별 방식 버전과 함께 기록 → 판별 방식이 바뀌면 다시 시도
+  const tried = await readJson<Record<string, number>>(BYLINE_TRIED, {});
+  const people = await readJson<Record<string, string>>(JOURNALISTS, {}); // '언론사/기자ID' → 이름 (공개 기자 페이지 기준)
   const misses: unknown[] = []; // 기자명을 못 찾은 기사의 페이지 구조 (원인 파악용, 최대 8건)
   const samples: unknown[] = []; // 판별 결과와 상관없이 앞의 몇 건은 구조를 남김 (검증용)
+  const saveMeta = async () => {
+    await writeJson(BYLINE_TRIED, tried);
+    await writeJson(JOURNALISTS, people);
+  };
   for (const [month, list] of byMonth) {
     const file = await readJson<BylineFile>(bylinePath(month), {});
     let changed = false;
     for (const [, code, , , aid] of list) {
       const key = `${code}/${aid}`;
-      if (key in file) continue;
+      if (file[key]?.length || (tried[key] ?? 0) >= BYLINE_PARSER_VERSION) continue;
       if (done >= max) break;
       try {
-        let html = await fetchHtml(`https://n.news.naver.com/article/${code}/${aid}`, { timeoutMs: 8000, retries: 1 });
-        file[key] = parseBylines(html);
-        // 못 찾으면 모바일 기사 주소로 한 번 더 (기자 영역 구성이 다른 경우)
-        if (!file[key].length) {
-          try {
-            const m = await fetchHtml(`https://n.news.naver.com/mnews/article/${code}/${aid}`, { timeoutMs: 8000, retries: 0 });
-            const alt = parseBylines(m);
-            if (alt.length) { file[key] = alt; mobileHits++; } else html = m;
-          } catch { /* 무시 */ }
+        const html = await fetchHtml(`https://n.news.naver.com/article/${code}/${aid}`, { timeoutMs: 8000, retries: 1 });
+        let names = parseBylines(html);
+        // 못 찾으면 페이지에 있는 기자 ID로 네이버 기자 페이지에서 이름 확인
+        if (!names.length) {
+          for (const id of journalistIds(html, code)) {
+            if (!(id in people)) {
+              try {
+                const [o, j] = id.split("/");
+                people[id] = parseJournalistPage(await fetchHtml(`https://media.naver.com/journalist/${o}/${j}`, { timeoutMs: 8000, retries: 0 })) ?? "";
+                await pause(300);
+              } catch {
+                people[id] = "";
+              }
+            }
+            if (people[id]) names.push(people[id]);
+          }
+          names = [...new Set(names)];
+          if (names.length) byId++;
         }
-        if (samples.length < 4) samples.push({ key, names: file[key], ...bylineDebug(html) });
-        if (file[key].length) found++;
+        file[key] = names;
+        if (names.length) delete tried[key];
+        else tried[key] = BYLINE_PARSER_VERSION;
+        if (samples.length < 4) samples.push({ key, names, ...bylineDebug(html) });
+        if (names.length) found++;
         else if (misses.length < 8) misses.push({ key, ...bylineDebug(html) });
         changed = true;
         done++;
@@ -107,6 +131,7 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
         if (++failStreak >= 5) {
           console.error("기자명 수집 연속 실패 — 이번 실행은 여기서 멈춥니다.");
           if (changed) await writeJson(bylinePath(month), file);
+          await saveMeta();
           return done;
         }
       }
@@ -116,8 +141,9 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
     if (done >= max) break;
   }
   if (done) {
-    console.log(`  기자명 확인 ${found}/${done}건 (${Math.round((found / done) * 100)}%) · 모바일 주소로 찾은 ${mobileHits}건`);
-    await writeJson("debug/byline-misses.json", { at: new Date().toISOString(), found, done, mobileHits, misses, samples });
+    await saveMeta();
+    console.log(`  기자명 확인 ${found}/${done}건 (${Math.round((found / done) * 100)}%) · 기자 ID로 찾은 ${byId}건`);
+    await writeJson("debug/byline-misses.json", { at: new Date().toISOString(), found, done, byId, misses, samples });
   }
   return done;
 }

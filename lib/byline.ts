@@ -6,7 +6,7 @@
 // 기자 이메일은 공개 저장소에 쌓이지 않도록 저장하지 않습니다.
 
 import * as cheerio from "cheerio";
-import { isOutletName } from "./outlet";
+import { isPlausibleName } from "./outlet";
 
 const TITLE_WORDS =
   "선임기자|수석기자|전문기자|객원기자|인턴기자|수습기자|사진기자|영상기자|기자|특파원|앵커|논설위원|논설실장|해설위원|에디터|칼럼니스트|대기자|PD";
@@ -22,7 +22,7 @@ const NOT_NAMES = new Set([
 
 function push(arr: string[], n: string) {
   const name = n.replace(/[^가-힣]/g, "");
-  if (name.length < 2 || name.length > 4 || NOT_NAMES.has(name) || isOutletName(name) || arr.includes(name)) return;
+  if (name.length < 2 || name.length > 4 || NOT_NAMES.has(name) || !isPlausibleName(name) || arr.includes(name)) return;
   // 직함·부서로 끝나는 말 제외 (예: '책임연구원', '유통부장')
   if (/(부|팀|실|국|원|장|사|소)$/.test(name) && name.length >= 3 && /부장|팀장|실장|국장|연구원|원장|사장|소장/.test(name)) return;
   arr.push(name);
@@ -128,6 +128,34 @@ export function parseBylines(html: string): string[] {
   return names.slice(0, 4);
 }
 
+/** 기사 페이지에 들어 있는 네이버 기자 ID ('언론사코드/기자ID') — 이름이 화면에서 나중에 채워지는 경우 기자 페이지로 이름을 확인 */
+export function journalistIds(html: string, oid: string): string[] {
+  const ids = new Set<string>();
+  for (const m of html.matchAll(/data-journalist-?id=["'](\d+)["']/gi)) ids.add(`${oid}/${m[1]}`);
+  for (const m of html.matchAll(/journalist\/(\d{3})\/(\d+)/g)) if (m[1] === oid) ids.add(`${m[1]}/${m[2]}`);
+  for (const m of html.matchAll(/["']journalistId["']\s*:\s*["']?(\d+)/g)) ids.add(`${oid}/${m[1]}`);
+  return [...ids].slice(0, 3);
+}
+
+/** 네이버 기자 페이지(media.naver.com/journalist/언론사/ID)에서 이름 */
+export function parseJournalistPage(html: string): string | null {
+  const $ = cheerio.load(html);
+  const cands = [
+    $('[class*="journalist_name"], [class*="journalistcard_summary_name"], [class*="profile_name"]').first().text(),
+    $('meta[property="og:title"]').attr("content") ?? "",
+    $("title").text(),
+  ];
+  for (const c of cands) {
+    const m = new RegExp(`(${NAME})\\s?(?:${TITLE_WORDS})?(?:\\s|$|[-|·])`).exec(c.trim());
+    if (m) {
+      const arr: string[] = [];
+      push(arr, m[1]);
+      if (arr.length) return arr[0];
+    }
+  }
+  return null;
+}
+
 /** 기자명을 못 찾았을 때 원인 파악용 요약 (이메일은 지워서 저장) */
 export function bylineDebug(html: string) {
   const $ = cheerio.load(html);
@@ -153,8 +181,16 @@ export function bylineDebug(html: string) {
     const snip = strip(html.slice(Math.max(0, i - 80), i + 60)).replace(/<[^>]{0,200}>/g, " ");
     if (/[가-힣]{2,4}\s?기자|journalist[^_]|reporter/.test(snip) && !rawHits.includes(snip)) rawHits.push(snip.slice(0, 160));
   }
+  // 기자 영역 원본 구조 (이름이 어디에 있는지 확인용)
+  const around = (needle: string) => {
+    const i = html.indexOf(needle);
+    return i < 0 ? "" : strip(html.slice(i, i + 500));
+  };
   return {
     rawHits,
+    headJournalistHtml: around('class="media_end_head_journalist'),
+    cardHtml: around("_JOURNALIST_CARD"),
+    ids: [...html.matchAll(/data-journalist-?id=["'](\d+)["']/gi)].map((m) => m[1]).slice(0, 3),
     title: strip($("title").text()).slice(0, 80),
     length: html.length,
     hasDicArea: $("#dic_area").length > 0,
