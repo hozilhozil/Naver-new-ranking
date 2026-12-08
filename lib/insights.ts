@@ -7,6 +7,7 @@ import { brandsIn, BRAND_GROUP_OF } from "./brands";
 import { toneOf, type Tone } from "./sentiment";
 import { extractCorners } from "./corner";
 import { subscriberInfo } from "./subscribers";
+import { isOutletName } from "./outlet";
 import { eventsOfYear, type SeasonEvent } from "./events";
 
 /* ================= 날짜·주차 (ISO 주차: 월요일 시작, 1월 4일이 든 주가 1주차) ================= */
@@ -75,7 +76,7 @@ export function enrich(items: TopicItem[], bylines: BylineFile): Enriched[] {
       keywords: [...new Set([...tokenize(it.title), ...brands])],
       tone: toneOf(it.title),
       corners: extractCorners(it.title),
-      reporters: names.map((n) => `${n}|${it.pressCode}`),
+      reporters: names.filter((n) => !isOutletName(n)).map((n) => `${n}|${it.pressCode}`),
     };
   });
 }

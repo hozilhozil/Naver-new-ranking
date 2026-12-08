@@ -6,6 +6,7 @@
 // 기자 이메일은 공개 저장소에 쌓이지 않도록 저장하지 않습니다.
 
 import * as cheerio from "cheerio";
+import { isOutletName } from "./outlet";
 
 const TITLE_WORDS =
   "선임기자|수석기자|전문기자|객원기자|인턴기자|수습기자|사진기자|영상기자|기자|특파원|앵커|논설위원|논설실장|해설위원|에디터|칼럼니스트|대기자|PD";
@@ -21,7 +22,7 @@ const NOT_NAMES = new Set([
 
 function push(arr: string[], n: string) {
   const name = n.replace(/[^가-힣]/g, "");
-  if (name.length < 2 || name.length > 4 || NOT_NAMES.has(name) || arr.includes(name)) return;
+  if (name.length < 2 || name.length > 4 || NOT_NAMES.has(name) || isOutletName(name) || arr.includes(name)) return;
   // 직함·부서로 끝나는 말 제외 (예: '책임연구원', '유통부장')
   if (/(부|팀|실|국|원|장|사|소)$/.test(name) && name.length >= 3 && /부장|팀장|실장|국장|연구원|원장|사장|소장/.test(name)) return;
   arr.push(name);
@@ -85,10 +86,8 @@ export function parseBylines(html: string): string[] {
   ]
     .map((s) => $(s).attr("content") ?? "")
     .join("|");
-  for (const part of metas.split(/[|,]/)) {
-    const one = bareName(part);
-    if (one) push(names, one);
-  }
+  // 네이버 기사 메타태그의 author는 '한국경제 | 네이버'처럼 매체명이라, '○○○ 기자' 형태만 인정
+  for (const n of namesFrom(metas)) push(names, n);
   $('script[type="application/ld+json"]').each((_, el) => {
     try {
       const j = JSON.parse($(el).text());
@@ -109,6 +108,8 @@ export function parseBylines(html: string): string[] {
   const tail = body.slice(-600);
   for (const n of namesNearEmail(tail)) push(names, n);
   if (!names.length) for (const n of namesFrom(tail)) push(names, n);
+  // 본문 첫머리: '(서울=연합뉴스) 홍길동 기자 =', '[이데일리 홍길동 기자]'
+  if (!names.length) for (const n of namesFrom(body.replace(/\s+/g, " ").trim().slice(0, 160))) push(names, n);
   return names.slice(0, 4);
 }
 
@@ -136,6 +137,7 @@ export function bylineDebug(html: string) {
     classes: [...classes].slice(0, 25),
     samples,
     metas,
+    head: strip(body).slice(0, 160),
     tail: strip(body.slice(-300)),
   };
 }
