@@ -14,10 +14,11 @@ const SURNAME1 = new Set([..."김이박최정강조윤장임한오서신권황�
 const SURNAME2 = ["남궁", "황보", "제갈", "선우", "독고", "사공", "서문", "동방"];
 // 조사·어미로 끝나는 말 ('이번에', '전했고')
 const ENDING = /[에고며서를을도만와과께야요다]$/;
+const COMMON = new Set(["현재", "이날", "오늘", "지난", "최근", "정부", "한편", "이후", "이번", "당시", "전문", "이상", "장관", "대표", "회장", "사장", "고객", "구독", "기사", "전체", "조선", "한국", "서울", "전국", "국내", "해외", "정치", "사회", "경제", "문화", "연예", "스포츠", "오피니언", "편집", "편집국", "관리자", "운영자", "온라인", "디지털", "뉴스팀", "취재팀", "기획팀"]);
 
 /** 사람 이름으로 볼 수 있는 2~4글자 한글인지 */
 export function isPlausibleName(name: string): boolean {
-  if (!/^[가-힣]{2,4}$/.test(name) || isOutletName(name) || ENDING.test(name)) return false;
+  if (!/^[가-힣]{2,4}$/.test(name) || COMMON.has(name) || isOutletName(name) || ENDING.test(name) || /(팀|부|실|국|센터)$/.test(name)) return false;
   if (name.length === 4) return SURNAME2.some((s) => name.startsWith(s));
   return SURNAME1.has(name[0]) || SURNAME2.some((s) => name.startsWith(s));
 }

@@ -156,6 +156,70 @@ export function parseJournalistPage(html: string): string | null {
   return null;
 }
 
+/** 네이버 기사 화면의 '기사원문' 링크 (언론사 원문 페이지) */
+export function originUrl(html: string): string | null {
+  const $ = cheerio.load(html);
+  const href = $('a.media_end_head_origin_link, a[class*="origin_link"]').first().attr("href");
+  return href && /^https?:\/\//.test(href) ? href : null;
+}
+
+/**
+ * 언론사 원문 페이지에서 기자명 — 네이버 화면에서 이름을 못 읽을 때 쓰는 마지막 경로.
+ * 언론사 페이지는 메타태그(author)나 바이라인 영역에 기자명을 그대로 두는 경우가 많음.
+ * 매체명·일반 단어는 이름 판별(isPlausibleName)에서 걸러짐.
+ */
+export function parsePublisherPage(html: string): string[] {
+  const $ = cheerio.load(html);
+  const names: string[] = [];
+  const take = (t: string) => {
+    for (const part of t.split(/[|,·/]/)) {
+      const one = bareName(part);
+      if (one) push(names, one);
+      else namesFrom(part).forEach((n) => push(names, n));
+    }
+  };
+  // ① 메타태그
+  for (const sel of ['meta[property="dable:author"]', 'meta[name="author"]', 'meta[property="article:author"]', 'meta[name="byl"]', 'meta[name="dc.creator"]', 'meta[property="og:article:author"]']) {
+    const c = $(sel).attr("content");
+    if (c && !/^https?:/.test(c)) take(c);
+  }
+  // ② JSON-LD
+  $('script[type="application/ld+json"]').each((_, el) => {
+    try {
+      const j = JSON.parse($(el).text());
+      for (const item of ([] as unknown[]).concat(j)) {
+        for (const a of ([] as unknown[]).concat((item as { author?: unknown })?.author ?? [])) {
+          const n = typeof a === "string" ? a : (a as { name?: string })?.name;
+          if (n) take(n);
+        }
+      }
+    } catch {
+      /* 무시 */
+    }
+  });
+  if (names.length) return names.slice(0, 3);
+  // ③ 바이라인 영역
+  $('[class*="byline"], [id*="byline"], [class*="writer"], [class*="reporter"], [class*="journalist"], [class*="author"]').each((_, el) => {
+    const t = $(el).text().replace(/\s+/g, " ").trim();
+    if (!t || t.length > 120) return;
+    const one = bareName(t);
+    if (one) push(names, one);
+    else {
+      namesNearEmail(t).forEach((n) => push(names, n));
+      namesFrom(t).forEach((n) => push(names, n));
+    }
+  });
+  if (names.length) return names.slice(0, 3);
+  // ④ 기사 본문 첫머리·끝 (본문 영역을 찾았을 때만 — 사이드바의 다른 기자 이름을 잡지 않도록)
+  const body = $('[itemprop="articleBody"], #article-view-content-div, #articleBody, #articeBody, .article_body, .article-body, #news_body_area, .news_body, #textBody, .view_con, article').first().text().replace(/\s+/g, " ").trim();
+  if (body.length > 200) {
+    namesNearEmail(body.slice(-800)).forEach((n) => push(names, n));
+    if (!names.length) namesFrom(body.slice(-500)).forEach((n) => push(names, n));
+    if (!names.length) namesFrom(body.slice(0, 300)).forEach((n) => push(names, n));
+  }
+  return names.slice(0, 3);
+}
+
 /** 기자명을 못 찾았을 때 원인 파악용 요약 (이메일은 지워서 저장) */
 export function bylineDebug(html: string) {
   const $ = cheerio.load(html);
@@ -190,6 +254,7 @@ export function bylineDebug(html: string) {
     rawHits,
     headJournalistHtml: around('class="media_end_head_journalist'),
     cardHtml: around("_JOURNALIST_CARD"),
+    origin: originUrl(html),
     ids: [...html.matchAll(/data-journalist-?id=["'](\d+)["']/gi)].map((m) => m[1]).slice(0, 3),
     title: strip($("title").text()).slice(0, 80),
     length: html.length,

@@ -11,10 +11,10 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { collect, fetchHtml } from "../lib/naver";
-import { bylineDebug, journalistIds, parseBylines, parseJournalistPage } from "../lib/byline";
+import { bylineDebug, journalistIds, originUrl, parseBylines, parseJournalistPage, parsePublisherPage } from "../lib/byline";
 
 // 기자명 판별 방식 버전 — 판별 로직을 고치면 올려서, 예전에 못 찾은 기사를 다시 시도
-const BYLINE_PARSER_VERSION = 5;
+const BYLINE_PARSER_VERSION = 6;
 const BYLINE_TRIED = "debug/byline-tried.json";
 const JOURNALISTS = "journalists.json";
 import { TOPICS, matchTopic } from "../lib/topics";
@@ -81,6 +81,7 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
   let failStreak = 0;
   let found = 0;
   let byId = 0;
+  let byOrigin = 0;
   // 이름을 못 찾은 기사는 판별 방식 버전과 함께 기록 → 판별 방식이 바뀌면 다시 시도
   const tried = await readJson<Record<string, number>>(BYLINE_TRIED, {});
   const people = await readJson<Record<string, string>>(JOURNALISTS, {}); // '언론사/기자ID' → 이름 (공개 기자 페이지 기준)
@@ -117,12 +118,26 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
           names = [...new Set(names)];
           if (names.length) byId++;
         }
+        // 그래도 못 찾으면 '기사원문'(언론사 페이지)에서 확인
+        let originNote = "";
+        if (!names.length) {
+          const url = originUrl(html);
+          if (url) {
+            try {
+              names = parsePublisherPage(await fetchHtml(url, { timeoutMs: 8000, retries: 0 }));
+              if (names.length) byOrigin++;
+              originNote = names.length ? "found" : "none";
+            } catch (e) {
+              originNote = `error: ${(e as Error).message.slice(0, 60)}`;
+            }
+          } else originNote = "no-link";
+        }
         file[key] = names;
         if (names.length) delete tried[key];
         else tried[key] = BYLINE_PARSER_VERSION;
         if (samples.length < 4) samples.push({ key, names, ...bylineDebug(html) });
         if (names.length) found++;
-        else if (misses.length < 8) misses.push({ key, ...bylineDebug(html) });
+        else if (misses.length < 8) misses.push({ key, originNote, ...bylineDebug(html) });
         changed = true;
         done++;
         failStreak = 0;
@@ -142,8 +157,8 @@ async function collectBylines(rows: TopicRow[], max = Infinity): Promise<number>
   }
   if (done) {
     await saveMeta();
-    console.log(`  기자명 확인 ${found}/${done}건 (${Math.round((found / done) * 100)}%) · 기자 ID로 찾은 ${byId}건`);
-    await writeJson("debug/byline-misses.json", { at: new Date().toISOString(), found, done, byId, misses, samples });
+    console.log(`  기자명 확인 ${found}/${done}건 (${Math.round((found / done) * 100)}%) · 기자 ID로 찾은 ${byId}건 · 언론사 원문에서 찾은 ${byOrigin}건`);
+    await writeJson("debug/byline-misses.json", { at: new Date().toISOString(), found, done, byId, byOrigin, misses, samples });
   }
   return done;
 }
