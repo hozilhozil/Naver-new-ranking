@@ -12,6 +12,7 @@ import { eventsInWeek, reportersForKeywords, weekMonday, weekMonth, weeksInYear,
 import { ALL_PLAN_BRANDS, brandByName, brandsForGlobal, brandsForKeyword, CORPORATE, type ElandBrand } from "./elandBrands";
 import { BRAND_GROUP_OF } from "./brands";
 import { fieldOf } from "./trendPhrases";
+import { fitOf, headlineCandidates, topicFromFit } from "./headlineStudio";
 
 export const PLAN_YEAR = 2027;
 
@@ -31,7 +32,7 @@ export const PROMO = /할인|세일|특가|블프|블랙\s?프라이데이|쿠�
 export const isPromo = (text: string) => PROMO.test(text);
 
 /** 초안 생성 방식 버전 — 올리면 손대지 않은 예전 추천 행을 새 방식으로 다시 만듦 */
-export const DRAFT_VERSION = 3;
+export const DRAFT_VERSION = 4;
 
 /** 노션 '바로 복제해 쓰는 기획안' 항목 */
 export type PlanDetail = {
@@ -66,6 +67,8 @@ export type PlanRow = {
   memo: string;
   auto: boolean; // 자동 추천 후 아직 손대지 않은 행
   v?: number; // 초안 생성 방식 버전 (DRAFT_VERSION)
+  signal?: string; // 소재와 함께 나온 흐름 단어 (인기·열풍·품절 등)
+  gen?: string; // 마지막으로 자동 생성한 헤드라인 (사용자가 고치지 않았는지 확인용)
   plan?: Partial<PlanDetail>; // 기획안 상세 (노션 양식)
 };
 
@@ -182,6 +185,15 @@ export function writeDraft({ kind, type, brand: b, keyword, month, source, conte
 
   /* ---- 기획기사 ---- */
   const angle = ANGLE[type] ?? ANGLE["소비 트렌드형"];
+  // 소재·트렌드형 기사는 헤드라인 스튜디오로: 소재 테마 × 브랜드 카테고리의 연결고리(아이템·장면)로 작성
+  if (["소비 트렌드형", "문화·역사 해설형", "브랜드 전략형"].includes(type) && b.name !== CORPORATE.name) {
+    const hc = headlineCandidates({ keyword, brand: b.name, month, signal: context?.signal });
+    const tp = topicFromFit({ keyword, brand: b.name, signal: context?.signal, act: angle.act, power: angle.power });
+    if (hc.list.length && tp && hc.fit.theme?.id !== "general") {
+      const lead = source === "시즌 이벤트" && context?.event ? `${context.event}${josa(context.event, "을", "를")} 앞두고, ` : "";
+      return { topic: lead + tp, title: hc.list[0].title, subtitle: hc.list[0].subtitle };
+    }
+  }
   const sigWord = context?.signal ? ` ${context.signal}` : "";
   const change =
     source === "시즌 이벤트" && context?.event
@@ -371,7 +383,7 @@ export function generateMonth(
   const weeks = weeksOfMonth(month);
   const rows: PlanRow[] = [];
   const assigned = new Map<string, number>(); // 한 기자에게 몰리지 않도록 상위 3명 중 배정이 적은 기자 선택
-  const pick = (r: Omit<PlanRow, "id" | "reporter" | "reporterName" | "press" | "status" | "memo" | "auto" | "v" | "plan">): PlanRow => {
+  const pick = (r: Omit<PlanRow, "id" | "reporter" | "reporterName" | "press" | "status" | "memo" | "auto" | "v" | "plan" | "gen">): PlanRow => {
     const top = recommendReporters(r, ctx.reporters, ctx.book, 3);
     const rec = [...top].sort((a, c) => (assigned.get(a.id) ?? 0) - (assigned.get(c.id) ?? 0))[0];
     if (rec) assigned.set(rec.id, (assigned.get(rec.id) ?? 0) + 1);
@@ -385,6 +397,7 @@ export function generateMonth(
       memo: "",
       auto: true,
       v: DRAFT_VERSION,
+      gen: r.title,
     };
   };
 
@@ -501,10 +514,16 @@ export function generateMonth(
     const sig = [...a.sig.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
     const words = a.p.split(" ");
     const direct = words.flatMap((w) => brandsForKeyword(w));
-    const b = direct[0] ?? brandByName((FIELD_BRANDS[a.f] ?? ["스파오"])[0]) ?? CORPORATE;
+    // 소재와 말이 되게 엮이는 브랜드만 (예: 감기 × 로엠 같은 조합은 만들지 않음)
+    const pool = [...direct, ...(FIELD_BRANDS[a.f] ?? []).map((n) => brandByName(n)!).filter(Boolean), ...ALL_PLAN_BRANDS.filter((x) => x.name !== CORPORATE.name)];
+    const b = pool.find((x) => {
+      const f = fitOf(a.p, x.name);
+      return f.ok && f.theme?.id !== "general";
+    });
+    if (!b) continue;
     rows.push(
       pick({
-        month, week: midWeek, brand: b.name, kind: "기획기사", type: "소비 트렌드형", source: "사회 현상", keyword: a.p,
+        month, week: midWeek, brand: b.name, kind: "기획기사", type: "소비 트렌드형", source: "사회 현상", keyword: a.p, signal: sig,
         evidence: `${[...a.years].sort().join("·")}년 ${month}월 전체 분야 랭킹 '${a.p}${sig ? ` ${sig}` : ""}' 기사 ${a.n}건·매체 ${a.pr}곳 (${a.f}) · 예: ${a.t}`,
         ...writeDraft({ kind: "기획기사", type: "소비 트렌드형", brand: b, keyword: a.p, month, source: "사회 현상", context: { signal: sig, field: a.f } }),
       })

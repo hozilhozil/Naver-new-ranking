@@ -7,6 +7,7 @@ import { gapLevel } from "@/lib/globalFormat";
 import { parseCsv, useLocalStore } from "@/lib/useFashionArchive";
 import {
   ADDRESS_KEY,
+  isPromo,
   bookingDate,
   blankRow,
   defaultDetail,
@@ -32,6 +33,7 @@ import {
 } from "@/lib/masterPlan";
 import { brandByName, CORPORATE } from "@/lib/elandBrands";
 import { exportPlanXlsx, importPlanXlsx } from "@/lib/planExcel";
+import { fitOf, headlineCandidates } from "@/lib/headlineStudio";
 import { GradeBadge, Notice, TabHeader, useReporters } from "./ReportersTab";
 
 const ROWS_KEY = "naver-ranking:master-2027";
@@ -266,7 +268,7 @@ export default function MasterPlanTab() {
                       </h3>
                       <div className="space-y-3">
                         {list.map((r) => (
-                          <PlanCard key={r.id} row={r} reporters={reporters} book={book} onChange={(p) => update(r.id, p)} onRemove={() => remove(r.id)} />
+                          <PlanCard key={r.id} row={r} reporters={reporters} book={book} social={social ?? []} onChange={(p) => update(r.id, p)} onRemove={() => remove(r.id)} />
                         ))}
                       </div>
                     </section>
@@ -346,12 +348,14 @@ function PlanCard({
   row: r,
   reporters,
   book,
+  social,
   onChange,
   onRemove,
 }: {
   row: PlanRow;
   reporters: ReturnType<typeof useReporters>["reporters"];
   book: AddressEntry[];
+  social: SocialDigestWeek[];
   onChange: (p: Partial<PlanRow>) => void;
   onRemove: () => void;
 }) {
@@ -370,8 +374,38 @@ function PlanCard({
   function redraft(patch: Partial<PlanRow>) {
     const next = { ...r, ...patch };
     const b = brandByName(next.brand) ?? CORPORATE;
-    onChange({ ...patch, ...writeDraft({ kind: next.kind, type: next.type, brand: b, keyword: next.keyword, month: next.month, source: next.source }) });
+    const d = writeDraft({ kind: next.kind, type: next.type, brand: b, keyword: next.keyword, month: next.month, source: next.source, context: { signal: next.signal } });
+    onChange({ ...patch, ...d, gen: d.title });
   }
+
+  // 헤드라인 스튜디오: 소재 × 브랜드 연결고리로 만든 후보
+  const [seed, setSeed] = useState(0);
+  const studio = useMemo(
+    () => (r.kind === "기획기사" && r.brand ? headlineCandidates({ keyword: r.keyword, brand: r.brand, month: r.month, signal: r.signal, seed }) : null),
+    [r.kind, r.brand, r.keyword, r.month, r.signal, seed]
+  );
+  // 이 브랜드와 말이 되게 엮이는, 과거 같은 달 사회 트렌드
+  const trendChips = useMemo(() => {
+    if (!r.brand || r.kind !== "기획기사") return [];
+    const agg = new Map<string, { sig?: string; sn: number; years: Set<string>; t: string; n: number; pr: number }>();
+    for (const w of social)
+      if (+w.from.slice(5, 7) === r.month)
+        for (const it of w.items) {
+          if (isPromo(it.p) || isPromo(it.t)) continue;
+          const a = agg.get(it.p) ?? { sig: it.sig, sn: 0, years: new Set<string>(), t: it.t, n: 0, pr: 0 };
+          a.sn += it.sn;
+          a.n += it.n;
+          a.pr = Math.max(a.pr, it.pr);
+          a.years.add(w.from.slice(0, 4));
+          agg.set(it.p, a);
+        }
+    return [...agg.entries()]
+      .filter(([p, a]) => a.sn >= Math.max(2, a.n * 0.3) && p !== r.keyword)
+      .map(([p, a]) => ({ p, ...a, fit: fitOf(p, r.brand) }))
+      .filter((x) => x.fit.ok && x.fit.theme?.id !== "general")
+      .sort((a, b) => b.years.size - a.years.size || b.sn * b.pr - a.sn * a.pr)
+      .slice(0, 6);
+  }, [social, r.brand, r.month, r.kind, r.keyword]);
 
   return (
     <article className={`rounded-xl border bg-white p-4 shadow-sm ${r.auto ? "border-dashed border-slate-300" : "border-slate-200"}`}>
@@ -405,7 +439,13 @@ function PlanCard({
             {PLAN_BRANDS.map((b) => <option key={b}>{b}</option>)}
           </select>
           <label className="block text-[11px] font-semibold text-slate-500">소재 (키워드·이슈)</label>
-          <input value={r.keyword} onChange={(e) => onChange({ keyword: e.target.value })} className={input} />
+          <input
+            value={r.keyword}
+            onChange={(e) => onChange({ keyword: e.target.value, signal: undefined })}
+            // 소재를 바꾸면, 헤드라인을 직접 고치지 않은 행은 새 소재로 다시 작성
+            onBlur={() => { if (!r.title || r.title === r.gen) redraft({}); }}
+            className={input}
+          />
           {r.evidence && <p className="text-[11px] leading-snug text-slate-500">근거: {r.evidence}</p>}
         </div>
 
@@ -421,6 +461,81 @@ function PlanCard({
             <ul className="space-y-0.5 rounded-md bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
               {warnings.map((w) => <li key={w}>표현 점검: {w}</li>)}
             </ul>
+          )}
+          {studio && (
+            <div className="rounded-md border border-emerald-100 bg-emerald-50/40 p-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+                <span className="font-semibold text-emerald-800">헤드라인 후보</span>
+                {studio.fit.ok && studio.fit.bridge && studio.fit.theme?.id !== "general" ? (
+                  <span className="text-slate-500">
+                    연결고리: <b className="text-slate-700">{studio.fit.theme?.label}</b> → {studio.fit.bridge.item} · {studio.fit.bridge.scene}
+                  </span>
+                ) : studio.fit.ok ? (
+                  <span className="text-amber-700">{studio.fit.reason}</span>
+                ) : null}
+                {studio.list.length > 0 && (
+                  <button onClick={() => setSeed(seed + 1)} className="ml-auto rounded bg-white px-2 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-50">
+                    다른 후보 보기
+                  </button>
+                )}
+              </div>
+              {!studio.fit.ok ? (
+                <div className="mt-1.5 text-xs text-amber-800">
+                  {studio.fit.reason}
+                  {studio.fit.better.length > 0 && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <span className="text-slate-500">이 소재와 잘 맞는 브랜드:</span>
+                      {studio.fit.better.map((x) => (
+                        <button key={x.brand} onClick={() => redraft({ brand: x.brand })} className="rounded bg-white px-1.5 py-0.5 text-[11px] text-slate-700 ring-1 ring-slate-200 hover:ring-emerald-300">
+                          {x.brand} <span className="text-slate-400">({x.item})</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <ul className="mt-1.5 space-y-1">
+                  {studio.list.map((c) => (
+                    <li key={c.form + c.title} className="flex items-start gap-2 rounded bg-white px-2 py-1.5 ring-1 ring-slate-100">
+                      <span className="mt-0.5 shrink-0 rounded bg-slate-100 px-1 text-[10px] text-slate-600">{c.form}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13px] font-semibold leading-snug">{c.title}</span>
+                        <span className="block text-[11px] text-slate-500">{c.subtitle}</span>
+                      </span>
+                      <button
+                        onClick={() => onChange({ title: c.title, subtitle: c.subtitle, gen: c.title })}
+                        className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${r.title === c.title ? "bg-emerald-600 text-white" : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"}`}
+                      >
+                        {r.title === c.title ? "적용됨" : "적용"}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {trendChips.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1 text-[11px]">
+                  <span className="text-slate-500">{r.brand}와 엮을 만한 {r.month}월 사회 트렌드:</span>
+                  {trendChips.map((x) => (
+                    <button
+                      key={x.p}
+                      title={`${[...x.years].sort().join("·")}년 ${r.month}월 랭킹 · 예: ${x.t}`}
+                      onClick={() =>
+                        redraft({
+                          keyword: x.p,
+                          signal: x.sig,
+                          source: "사회 현상",
+                          evidence: `${[...x.years].sort().join("·")}년 ${r.month}월 전체 분야 랭킹 '${x.p}${x.sig ? ` ${x.sig}` : ""}' 기사 ${x.n}건·매체 ${x.pr}곳 · 예: ${x.t}`,
+                        })
+                      }
+                      className="rounded-full bg-sky-50 px-2 py-0.5 text-sky-800 hover:bg-sky-100"
+                    >
+                      {x.p}
+                      {x.sig ? ` ${x.sig}` : ""} <span className="text-sky-500">→ {x.fit.bridge?.item}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
           <input value={r.memo} onChange={(e) => onChange({ memo: e.target.value })} placeholder="메모 (담당 부서·참고 사항)" className={`${input} text-xs`} />
           <button onClick={() => setShowDetail(!showDetail)} className="text-[11px] font-medium text-emerald-700 hover:underline">
