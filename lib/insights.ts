@@ -174,7 +174,14 @@ export function seasonKeywords(rows: Enriched[], years: number[]): SeasonKeyword
       map.set(k, ky);
     }
   }
-  const minYears = years.length >= 2 ? 2 : 1;
+  // 연도별로 데이터가 있는 주차 (수집 기간이 연도마다 달라, 그 주차에 데이터가 있는 연도끼리만 비교)
+  const covered = new Map<number, Set<number>>();
+  for (const r of rows) {
+    if (!years.includes(r.year)) continue;
+    const set = covered.get(r.year) ?? new Set<number>();
+    set.add(r.week);
+    covered.set(r.year, set);
+  }
   const out: SeasonKeyword[] = [];
 
   for (const [keyword, byYear] of map) {
@@ -197,9 +204,12 @@ export function seasonKeywords(rows: Enriched[], years: number[]): SeasonKeyword
       const inWindow = (w: number) => w >= peak - 6 && w <= peak + 2;
       const near = (w: number) => Math.abs(w - peak) <= 1;
       const yrs = [...byYear.entries()].filter(([, wk]) => [...wk.keys()].some(near)).map(([y]) => y);
+      // 이 주차 앞뒤에 데이터가 있는 연도 수 → 2개 이상이면 2개 연도 반복을, 1개뿐이면 그 해 기준으로 판단
+      const yearsWithData = [...covered.values()].filter((set) => [...set].some((w) => Math.abs(w - peak) <= 2)).length;
+      const minYears = yearsWithData >= 2 ? 2 : 1;
       if (yrs.length < minYears) continue;
-      // 패션 단어·브랜드가 아니면 2개 연도 이상 반복될 때만 인정
-      if (!fashionWord && yrs.length < 2) continue;
+      // 패션 단어·브랜드가 아니면 3개 연도 모두 반복될 때만 인정 ('같은', '대통령' 같은 일반 단어가 섞이지 않도록)
+      if (!fashionWord && yrs.length < 3) continue;
       const seasonTotal = [...byYear.values()].reduce(
         (s, wk) => s + [...wk.entries()].filter(([w]) => inWindow(w)).reduce((a, [, n]) => a + n, 0),
         0

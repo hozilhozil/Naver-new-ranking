@@ -174,7 +174,7 @@ export default function PlannerTab() {
         {!loading && !error && pastYears.length < 3 && (
           <Notice tone="amber">
             지금 저장된 데이터는 {first?.replaceAll("-", ".")}~{last?.replaceAll("-", ".")}입니다. 2024년 1월까지 과거 랭킹이 다 채워지면 3개 연도를 비교한 반복 키워드가 정확해집니다.
-            {pastYears.length < 2 && " 지금은 한 해 데이터만 있어 '그 해 기준' 추천으로 보여 줍니다."}
+            {" 한 해 데이터만 있는 주차는 '그 해 기준'으로 추천합니다(×1 표시)."}
           </Notice>
         )}
 
