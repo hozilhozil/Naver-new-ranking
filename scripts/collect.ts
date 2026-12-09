@@ -5,6 +5,7 @@
 //   npx tsx scripts/collect.ts date 2025-03-01        특정 날짜 저장(덮어쓰기)
 //   npx tsx scripts/collect.ts reindex                topics.ts 키워드가 바뀌었을 때 주제 파일 전체 재생성
 //   npx tsx scripts/collect.ts bylines --max 300      저장된 패션 기사 중 기자명이 없는 기사 최대 300건 수집
+//   npx tsx scripts/collect.ts trends                 전체 분야 주차별 이슈 문구(data/trends/) 전체 재생성 — reindex 때도 함께 실행
 //
 // 결과는 data/ 폴더에 쓰고, 커밋·푸시는 워크플로가 합니다.
 
@@ -18,6 +19,8 @@ const BYLINE_PARSER_VERSION = 6;
 const BYLINE_TRIED = "debug/byline-tried.json";
 const JOURNALISTS = "journalists.json";
 import { TOPICS, matchTopic } from "../lib/topics";
+import { isoWeek, weekMonday } from "../lib/insights";
+import { summarizeWeek, trendPath, weekKey, type TrendSample } from "../lib/trendPhrases";
 import {
   bylinePath,
   type BylineFile,
@@ -70,6 +73,47 @@ async function updateTopicsForDay(day: DailyFile) {
     rows.sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) || a[2] - b[2] : a[0] < b[0] ? 1 : -1));
     await writeJson(rel, rows);
   }
+}
+
+/* ---------- 전체 분야 주차별 트렌드 ---------- */
+// 한 주(월~일)의 모든 언론사 랭킹 기사를 모아 이슈 문구를 세어 data/trends/YYYY-Www.json에 저장
+async function buildTrendWeek(year: number, week: number) {
+  const from = weekMonday(year, week);
+  const to = addDays(from, 6);
+  const arts: TrendSample[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const day = await readJson<DailyFile | null>(dailyPath(d), null);
+    if (!day) continue;
+    for (const p of day.p) for (const [rank, title, aid] of p.a) arts.push([title, p.c, aid, rank]);
+  }
+  if (!arts.length) return 0;
+  const key = weekKey(year, week);
+  const summary = summarizeWeek(key, from, to, arts);
+  await writeJson(trendPath(key), summary);
+  return summary.phrases.length;
+}
+
+async function buildAllTrends() {
+  const idx = await readJson<IndexFile>("index.json", { updatedAt: "", dates: [], skipped: [] });
+  const weeks = new Map<string, { year: number; week: number }>();
+  for (const d of idx.dates) {
+    const w = isoWeek(d);
+    weeks.set(weekKey(w.year, w.week), w);
+  }
+  let n = 0;
+  for (const w of weeks.values()) {
+    await buildTrendWeek(w.year, w.week);
+    n++;
+  }
+  await writeJson("trends/index.json", { updatedAt: new Date().toISOString(), weeks: [...weeks.keys()].sort() });
+  console.log(`✓ 전체 분야 트렌드: ${n}주 재생성`);
+}
+
+async function updateTrendIndex(key: string) {
+  const ti = await readJson<{ updatedAt: string; weeks: string[] }>("trends/index.json", { updatedAt: "", weeks: [] });
+  ti.weeks = [...new Set([...ti.weeks, key])].sort();
+  ti.updatedAt = new Date().toISOString();
+  await writeJson("trends/index.json", ti);
 }
 
 /* ---------- 기자명 수집 (패션 주제 기사만) ---------- */
@@ -184,6 +228,11 @@ async function saveDate(date: string) {
 
   await updateTopicsForDay(day);
 
+  // 그 날짜가 속한 주의 전체 분야 트렌드 갱신
+  const wk = isoWeek(date);
+  await buildTrendWeek(wk.year, wk.week);
+  await updateTrendIndex(weekKey(wk.year, wk.week));
+
   // 그날 패션 기사의 기자명 수집
   const fashionRows = (await readJson<TopicRow[]>(topicPath("fashion", date.slice(0, 7)), [])).filter((r) => r[0] === date);
   const nBy = await collectBylines(fashionRows);
@@ -278,6 +327,7 @@ async function reindex() {
     }
   }
   console.log(`✓ 주제 파일 재생성: ${byMonth.size}개월, ${total}건`);
+  await buildAllTrends();
 }
 
 async function main() {
@@ -292,6 +342,7 @@ async function main() {
   else if (cmd === "backfill") await backfill(Number(opt("max") ?? 20));
   else if (cmd === "reindex") await reindex();
   else if (cmd === "bylines") await bylinesBackfill(Number(opt("max") ?? 300));
+  else if (cmd === "trends") await buildAllTrends();
   else throw new Error(`알 수 없는 명령: ${cmd}`);
 }
 

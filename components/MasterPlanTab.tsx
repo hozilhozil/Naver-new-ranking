@@ -9,7 +9,11 @@ import {
   ADDRESS_KEY,
   bookingDate,
   blankRow,
+  defaultDetail,
+  DRAFT_VERSION,
+  expressionWarnings,
   FEATURE_TYPES,
+  MEETING_QUESTIONS,
   findAddress,
   generateMonth,
   parseAddressCsv,
@@ -21,8 +25,10 @@ import {
   writeDraft,
   weeksOfMonth,
   type AddressEntry,
+  type PlanDetail,
   type PlannerPlan,
   type PlanRow,
+  type SocialDigestWeek,
 } from "@/lib/masterPlan";
 import { brandByName, CORPORATE } from "@/lib/elandBrands";
 import { exportPlanXlsx, importPlanXlsx } from "@/lib/planExcel";
@@ -33,6 +39,7 @@ const PLANNER_KEY = "naver-ranking:plan-2027";
 
 const SOURCE_STYLE: Record<string, string> = {
   "시즌 키워드": "bg-emerald-600 text-white",
+  "사회 현상": "bg-sky-600 text-white",
   "글로벌 갭": "bg-rose-600 text-white",
   "주차 플래너": "bg-slate-900 text-white",
   "시즌 이벤트": "bg-violet-600 text-white",
@@ -55,6 +62,7 @@ export default function MasterPlanTab() {
   const [planner] = useLocalStore<PlannerPlan>(PLANNER_KEY, {});
   const [month, setMonth] = useState<number | "year">(1);
   const [globalDays, setGlobalDays] = useState<GlobalDay[]>([]);
+  const [social, setSocial] = useState<SocialDigestWeek[] | null>(null);
   const [brandFilter, setBrandFilter] = useState("전체");
   const [msg, setMsg] = useState<string | null>(null);
   const bookRef = useRef<HTMLInputElement>(null);
@@ -71,9 +79,36 @@ export default function MasterPlanTab() {
       .catch(() => setGlobalDays([]));
   }, []);
 
+  // 전체 분야 트렌드 요약 (사회 현상 소재)
+  useEffect(() => {
+    fetch("/api/archive/trends?digest=1")
+      .then((r) => r.json())
+      .then((r: { weeks?: SocialDigestWeek[] }) => setSocial(r.weeks ?? []))
+      .catch(() => setSocial([]));
+  }, []);
+
   const pastYears = years.filter((y) => y < PLAN_YEAR).slice(-3);
   const seasons = useMemo(() => seasonKeywords(articles, pastYears), [articles, pastYears.join(",")]);
-  const ctx = { seasons, globalDays, planner, reporters, book };
+  const ctx = { seasons, globalDays, planner, reporters, book, social: social ?? [] };
+
+  // 작성 기준이 바뀌기 전에 만든(손대지 않은) 추천 행은 새 기준으로 한 번 다시 만듦
+  const migrated = useRef(false);
+  useEffect(() => {
+    if (migrated.current || loading || social === null) return;
+    migrated.current = true;
+    let saved: PlanRow[] = [];
+    try {
+      saved = JSON.parse(localStorage.getItem(ROWS_KEY) ?? "[]");
+    } catch {
+      /* 무시 */
+    }
+    const stale = [...new Set(saved.filter((r) => r.auto && (r.v ?? 0) < DRAFT_VERSION).map((r) => r.month))];
+    if (stale.length) {
+      fill(stale);
+      setTimeout(() => setMsg(`작성 기준(노션 기획기사 가이드·할인 소재 제외·사회 현상 연결)이 바뀌어, 손대지 않은 추천안 ${stale.length}개월 치를 새로 만들었습니다. 직접 고친 행은 그대로 두었습니다.`), 0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, social]);
 
   function fill(months: number[]) {
     setRows((cur) => {
@@ -107,7 +142,7 @@ export default function MasterPlanTab() {
     <div>
       <TabHeader
         title="2027 월별 알리기 마스터플랜"
-        desc="주차 플래너의 시즌 키워드·우리 계획, 글로벌 이슈 갭, A급 기자를 묶어 '몇 월에 어떤 브랜드를, 어떤 주제·소재로, 어떤 기자에게' 제안할지 정리합니다. 문장 틀과 기사 유형은 노션 인수인계 가이드(기획기사 6유형·보도자료 11유형·D-7 부킹)를 따릅니다."
+        desc="주차 플래너의 시즌 키워드·우리 계획, 전체 분야 사회 흐름, 글로벌 이슈 갭, A급 기자를 묶어 '몇 월에 어떤 브랜드를, 어떤 주제·소재로, 어떤 기자에게' 제안할지 정리합니다. 기획 문장·헤드라인·본문 구성은 노션 '패션 기획기사 작성 및 기사화' 가이드를 따르고, 할인·혜택 소재는 넣지 않습니다."
       >
         <div className="flex flex-wrap items-center gap-1.5">
           {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => {
@@ -212,7 +247,7 @@ export default function MasterPlanTab() {
               <MonthSummary month={month} ctx={ctx} rows={monthRows(month)} />
               {monthRows(month).length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-white py-14 text-center text-sm text-slate-500">
-                  아직 {month}월 계획이 없습니다. <b>{month}월 추천안 채우기</b>를 누르면 시즌 키워드·글로벌 갭·주차 플래너·시즌 이벤트로 초안을 만들어 드립니다.
+                  아직 {month}월 계획이 없습니다. <b>{month}월 추천안 채우기</b>를 누르면 시즌 키워드·사회 현상·글로벌 갭·주차 플래너·시즌 이벤트로 초안을 만들어 드립니다.
                 </div>
               ) : (
                 weeksOfMonth(month)
@@ -252,10 +287,19 @@ function MonthSummary({
   rows,
 }: {
   month: number;
-  ctx: { seasons: ReturnType<typeof seasonKeywords>; globalDays: GlobalDay[]; planner: PlannerPlan };
+  ctx: { seasons: ReturnType<typeof seasonKeywords>; globalDays: GlobalDay[]; planner: PlannerPlan; social: SocialDigestWeek[] };
   rows: PlanRow[];
 }) {
   const weeks = weeksOfMonth(month);
+  const soc = new Map<string, { sig?: string; n: number; years: Set<string> }>();
+  for (const w of ctx.social)
+    if (+w.from.slice(5, 7) === month)
+      for (const it of w.items) {
+        const a = soc.get(it.p) ?? { sig: it.sig, n: 0, years: new Set<string>() };
+        a.n += it.sn;
+        a.years.add(w.from.slice(0, 4));
+        soc.set(it.p, a);
+      }
   const seasonKw = ctx.seasons.filter((s) => weeks.includes(s.pitchWeek) && !s.isBrand).slice(0, 10);
   const gaps = new Map<string, number>();
   for (const d of ctx.globalDays)
@@ -266,7 +310,7 @@ function MonthSummary({
   rows.forEach((r) => byBrand.set(r.brand || "미정", (byBrand.get(r.brand || "미정") ?? 0) + 1));
 
   return (
-    <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2 xl:grid-cols-4">
+    <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2 xl:grid-cols-5">
       <Box title={`${month}월 · ${weekRangeLabel(PLAN_YEAR, weeks[0])} ~ ${weekRangeLabel(PLAN_YEAR, weeks[weeks.length - 1]).split("~")[1]}`}>
         <div className="flex flex-wrap gap-1">
           {events.length ? events.map((e) => <Tag key={e.name} cls="bg-violet-100 text-violet-800">{e.name} {e.date.slice(5).replace("-", ".")}</Tag>) : <Muted>시즌 이벤트 없음</Muted>}
@@ -278,6 +322,11 @@ function MonthSummary({
       <Box title="이 달에 미리 배포할 시즌 키워드">
         <div className="flex flex-wrap gap-1">
           {seasonKw.length ? seasonKw.map((s) => <Tag key={s.keyword + s.peakWeek} cls="bg-emerald-50 text-emerald-800">{s.keyword}{s.years.length > 1 ? ` ×${s.years.length}` : ""} →{s.peakWeek}주</Tag>) : <Muted>과거 데이터가 더 쌓이면 표시됩니다</Muted>}
+        </div>
+      </Box>
+      <Box title="과거 같은 달 사회 흐름 (전체 분야)">
+        <div className="flex flex-wrap gap-1">
+          {soc.size ? [...soc.entries()].sort((a, b) => b[1].years.size - a[1].years.size || b[1].n - a[1].n).slice(0, 10).map(([p, a]) => <Tag key={p} cls="bg-sky-50 text-sky-800">{p}{a.sig ? ` ${a.sig}` : ""}{a.years.size > 1 ? ` ×${a.years.size}` : ""}</Tag>) : <Muted>트렌드 리포트의 전체 분야 흐름이 쌓이면 표시됩니다</Muted>}
         </div>
       </Box>
       <Box title="과거 같은 달 글로벌 갭 이슈">
@@ -307,6 +356,10 @@ function PlanCard({
   onRemove: () => void;
 }) {
   const [showRec, setShowRec] = useState(false);
+  const [showDetail, setShowDetail] = useState(false);
+  const warnings = useMemo(() => expressionWarnings(`${r.title} ${r.subtitle}`), [r.title, r.subtitle]);
+  const detail: PlanDetail = { ...defaultDetail(r), ...(r.plan ?? {}) };
+  const setDetail = (k: keyof PlanDetail, v: string) => onChange({ plan: { ...(r.plan ?? {}), [k]: v } });
   const recs = useMemo(() => recommendReporters(r, reporters, book, 6), [r.keyword, r.brand, reporters, book]);
   const sel = reporters.find((x) => x.id === r.reporter);
   const internal = r.reporterName ? findAddress(book, r.reporterName, r.press) : undefined;
@@ -360,11 +413,19 @@ function PlanCard({
         <div className="space-y-1.5">
           <label className="block text-[11px] font-semibold text-slate-500">기획 문장 (노션 기획 문장 틀)</label>
           <textarea value={r.topic} onChange={(e) => onChange({ topic: e.target.value })} rows={2} className={`${input} resize-y`} />
-          <label className="block text-[11px] font-semibold text-slate-500">가제</label>
+          <label className="block text-[11px] font-semibold text-slate-500">헤드라인 <span className="font-normal text-slate-400">— 가장 중요한 변화 한 가지</span></label>
           <input value={r.title} onChange={(e) => onChange({ title: e.target.value })} className={`${input} font-semibold`} />
-          <label className="block text-[11px] font-semibold text-slate-500">부제</label>
+          <label className="block text-[11px] font-semibold text-slate-500">부제 <span className="font-normal text-slate-400">— 이랜드월드·브랜드와 변화를 증명할 근거</span></label>
           <input value={r.subtitle} onChange={(e) => onChange({ subtitle: e.target.value })} className={input} />
-          <input value={r.memo} onChange={(e) => onChange({ memo: e.target.value })} placeholder="메모 (담당 부서·내부 보완 과제·사진 등)" className={`${input} text-xs`} />
+          {warnings.length > 0 && (
+            <ul className="space-y-0.5 rounded-md bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
+              {warnings.map((w) => <li key={w}>표현 점검: {w}</li>)}
+            </ul>
+          )}
+          <input value={r.memo} onChange={(e) => onChange({ memo: e.target.value })} placeholder="메모 (담당 부서·참고 사항)" className={`${input} text-xs`} />
+          <button onClick={() => setShowDetail(!showDetail)} className="text-[11px] font-medium text-emerald-700 hover:underline">
+            {showDetail ? "기획안 상세 닫기" : `기획안 상세 열기 (노션 기획안 양식·내부 미팅 질문)${r.plan ? " · 작성 중" : ""}`}
+          </button>
         </div>
 
         {/* 기자 */}
@@ -421,6 +482,36 @@ function PlanCard({
           )}
         </div>
       </div>
+
+      {showDetail && (
+        <div className="mt-3 grid gap-3 border-t border-slate-100 pt-3 lg:grid-cols-[1fr_19rem]">
+          <div className="grid gap-2 md:grid-cols-2">
+            {([
+              ["why", "독자가 지금 관심을 가질 이유", 3],
+              ["message", "회사 핵심 메시지 (이랜드월드·브랜드의 어떤 경쟁력)", 3],
+              ["ebg", "대표 EBG 스토리 / 업무 변화 (발견 → 실행 → 결과)", 3],
+              ["proof", "공개 가능한 근거 (수치 2~3개 · 기간·범위·출처)", 3],
+              ["outline", "본문 구성 (소제목마다 하나의 질문)", 5],
+              ["ask", "기자에게 확인할 것", 5],
+              ["todo", "내부 보완 과제 (항목 / 담당자 / 확인 기한)", 2],
+              ["photos", "준비할 사진 (주장과 연결되는 사진·캡션)", 2],
+              ["approval", "공개 범위·품의", 2],
+            ] as const).map(([k, label, rowsN]) => (
+              <label key={k} className={k === "outline" || k === "ask" ? "md:col-span-1" : ""}>
+                <span className="block text-[11px] font-semibold text-slate-500">{label}</span>
+                <textarea value={detail[k]} onChange={(e) => setDetail(k, e.target.value)} rows={rowsN} className={`${input} resize-y text-xs leading-relaxed`} />
+              </label>
+            ))}
+          </div>
+          <div className="rounded-lg bg-slate-50 p-2.5 text-xs">
+            <div className="mb-1 font-semibold text-slate-600">내부 미팅 때 물을 것</div>
+            <ul className="list-disc space-y-1 pl-4 text-slate-700">
+              {[...(MEETING_QUESTIONS[r.type] ?? []), ...MEETING_QUESTIONS["공통"]].map((q) => <li key={q}>{q}</li>)}
+            </ul>
+            <p className="mt-2 text-[11px] text-slate-500">미팅 완료 기준: 성과 숫자만 받지 말고 &lsquo;왜 그런 결과가 났는지&rsquo;를 설명할 장면과 실행을 확보하고, 부족한 항목은 담당자·확인 기한을 정합니다.</p>
+          </div>
+        </div>
+      )}
     </article>
   );
 }

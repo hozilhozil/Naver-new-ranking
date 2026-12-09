@@ -148,7 +148,7 @@ export type SeasonKeyword = {
  */
 // 시즌 추천은 패션 품목·스타일 단어와 브랜드를 우선합니다.
 // 그 밖의 단어는 2개 연도 이상 같은 시기에 반복될 때만 시즌 키워드로 인정합니다.
-const FASHION_VOCAB = new Set([
+export const FASHION_VOCAB = new Set([
   "패딩", "롱패딩", "숏패딩", "경량패딩", "다운", "구스다운", "플리스", "후리스", "코트", "트렌치코트", "롱코트", "재킷", "자켓",
   "가죽재킷", "레더", "바람막이", "점퍼", "아우터", "니트", "카디건", "스웨터", "후드", "맨투맨", "셔츠", "블라우스", "원피스",
   "스커트", "청바지", "데님", "반바지", "쇼츠", "레깅스", "요가복", "애슬레저", "스키복", "등산복", "골프웨어", "수영복",
@@ -185,7 +185,7 @@ export function seasonKeywords(rows: Enriched[], years: number[]): SeasonKeyword
   const out: SeasonKeyword[] = [];
 
   for (const [keyword, byYear] of map) {
-    if (GENERIC.has(keyword)) continue;
+    if (GENERIC.has(keyword) || /할인|세일|특가|블프|블랙프라이데이|쿠폰|적립|증정|기획전|프로모션|최저가|반값|혜택|빼빼로/.test(keyword)) continue; // 할인·혜택은 기사 소재로 쓰지 않음
     const fashionWord = FASHION_VOCAB.has(keyword) || keyword in BRAND_GROUP_OF;
     // 연도를 합친 주차별 건수로 피크 주차 찾기
     const merged = new Map<number, number>();

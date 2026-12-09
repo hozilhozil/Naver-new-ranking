@@ -64,3 +64,7 @@ export function monthsBetween(from: string, to: string): string[] {
   }
   return out;
 }
+
+/* ---------- 전체 분야 주차별 트렌드 ---------- */
+export const readTrendIndex = () => readData<{ updatedAt: string; weeks: string[] }>("trends/index.json", 600);
+export const readTrendWeek = (week: string) => readData<import("./trendPhrases").TrendWeek>(`trends/${week}.json`, 3600);

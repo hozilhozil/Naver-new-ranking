@@ -11,18 +11,40 @@ import { ENTITY_BY_ID } from "./globalEntities";
 import { eventsInWeek, reportersForKeywords, weekMonday, weekMonth, weeksInYear, type Reporter, type SeasonKeyword } from "./insights";
 import { ALL_PLAN_BRANDS, brandByName, brandsForGlobal, brandsForKeyword, CORPORATE, type ElandBrand } from "./elandBrands";
 import { BRAND_GROUP_OF } from "./brands";
+import { fieldOf } from "./trendPhrases";
 
 export const PLAN_YEAR = 2027;
 
 export const FEATURE_TYPES = ["소비 트렌드형", "문화·역사 해설형", "성장·역량형", "브랜드 전략형", "조직·혁신형", "사업 모델형"] as const;
+// 할인·혜택 홍보(프로모션·기획전)는 기사화 소재로 쓰지 않아 유형에서 뺌
 export const PR_TYPES = [
-  "상품 출시", "협업·앰버서더·화보", "프로모션·기획전", "매장 오픈·리뉴얼", "브랜드 행사", "판매 성과·완판",
+  "상품 출시", "협업·앰버서더·화보", "매장 오픈·리뉴얼", "브랜드 행사", "판매 성과·완판",
   "서비스·구매 경험 개선", "모집·채용", "패션 브랜드 사회공헌", "인증·수상·상생", "패션 사업전략·계약",
 ] as const;
 export const STATUSES = ["아이디어", "내부 미팅", "초안", "기자 협의", "품의", "배포·전달", "게재·성과 정리"] as const;
 
 export type Kind = "기획기사" | "보도자료";
-export type Source = "시즌 키워드" | "글로벌 갭" | "주차 플래너" | "시즌 이벤트" | "직접 입력";
+export type Source = "시즌 키워드" | "사회 현상" | "글로벌 갭" | "주차 플래너" | "시즌 이벤트" | "직접 입력";
+
+/** 할인·혜택성 소재 (블랙프라이데이, 수험생 할인, 세일, 쿠폰 등) — 기사 소재로 쓸 수 없어 추천에서 제외 */
+export const PROMO = /할인|세일|특가|블프|블랙\s?프라이데이|쿠폰|적립|증정|사은품|기획전|프로모션|최저가|반값|페이백|무료배송|포인트|혜택|경품|이벤트|빼빼로/i;
+export const isPromo = (text: string) => PROMO.test(text);
+
+/** 초안 생성 방식 버전 — 올리면 손대지 않은 예전 추천 행을 새 방식으로 다시 만듦 */
+export const DRAFT_VERSION = 3;
+
+/** 노션 '바로 복제해 쓰는 기획안' 항목 */
+export type PlanDetail = {
+  why: string; // 독자가 지금 관심을 가질 이유
+  message: string; // 회사 핵심 메시지
+  ebg: string; // 대표 EBG 스토리 / 업무 변화 (발견 → 실행 → 결과)
+  proof: string; // 공개 가능한 근거 (수치 2~3개, 기간·범위·출처)
+  outline: string; // 본문 구성 (변화 / 발견 / 실행 / 성과 / 확장)
+  ask: string; // 기자에게 확인할 것
+  todo: string; // 내부 보완 과제 (항목 / 담당자 / 확인 기한)
+  photos: string; // 준비할 사진
+  approval: string; // 공개 범위·품의
+};
 
 export type PlanRow = {
   id: string;
@@ -35,7 +57,7 @@ export type PlanRow = {
   keyword: string; // 연결된 키워드·이슈
   evidence: string; // 근거 설명
   topic: string; // 기획 문장
-  title: string; // 가제
+  title: string; // 헤드라인
   subtitle: string; // 부제
   reporter: string; // '홍길동|언론사코드' (랭킹 기반) 또는 직접 입력 이름
   reporterName: string;
@@ -43,6 +65,8 @@ export type PlanRow = {
   status: (typeof STATUSES)[number];
   memo: string;
   auto: boolean; // 자동 추천 후 아직 손대지 않은 행
+  v?: number; // 초안 생성 방식 버전 (DRAFT_VERSION)
+  plan?: Partial<PlanDetail>; // 기획안 상세 (노션 양식)
 };
 
 /* ---------- 내부 주소록 (브라우저에만 저장) ---------- */
@@ -124,6 +148,8 @@ export type DraftInput = {
   keyword: string;
   month: number;
   source: Source;
+  /** 시즌 이벤트: 행사명과 그 시기의 사회 흐름 / 사회 현상: 함께 나온 흐름 단어 */
+  context?: { event?: string; social?: string; signal?: string; field?: string };
 };
 
 /**
@@ -132,7 +158,7 @@ export type DraftInput = {
  *  - 가제: 독자가 궁금해할 변화·통념을 따옴표 훅으로 앞세우고(…), 부제에 이랜드월드·브랜드와 증명할 근거
  *  - [ ]는 내부 미팅에서 확인해 채울 자리 (확인되지 않은 수치·장면은 미리 쓰지 않음)
  */
-export function writeDraft({ kind, type, brand: b, keyword, month, source }: DraftInput): { topic: string; title: string; subtitle: string } {
+export function writeDraft({ kind, type, brand: b, keyword, month, source, context }: DraftInput): { topic: string; title: string; subtitle: string } {
   const kw = keyword.trim() || "[주제]";
   const season = seasonOf(month);
   const now = `올${season}`;
@@ -145,10 +171,9 @@ export function writeDraft({ kind, type, brand: b, keyword, month, source }: Dra
   if (kind === "보도자료") {
     const topic =
       source === "시즌 이벤트"
-        ? `${kw}${josa(kw, "을", "를")} 앞두고 [선물·준비 수요]가 몰리는 시기에 맞춰, ${who}${ga} [대표 상품·혜택]을 제안한다. [기간·채널]을 중심으로 ${target}의 ${kw} 수요를 겨냥한다.`
+        ? `${context?.event ?? kw}${josa(context?.event ?? kw, "을", "를")} 앞두고, ${who}${ga} ${target}에게 [대표 상품·소식]을 알린다. [고객 반응·수치]를 근거로 브랜드 경쟁력을 보여준다.`
         : `${now} ‘${kw}’${josa(kw, "을", "를")} 찾는 ${target}에 맞춰, ${who}${ga} [대표 상품·소식]을 알린다. [고객 반응·수치]를 근거로 브랜드 경쟁력을 보여준다.`;
     const t: Record<string, { title: string; subtitle: string }> = {
-      "프로모션·기획전": { title: `${name}, ${source === "시즌 이벤트" ? kw : now} 앞두고 [행사명] 진행`, subtitle: `[기간] 동안 [대표 상품·혜택] 선보여 — ${intro(b)}` },
       "협업·앰버서더·화보": { title: `${name}, [협업 상대·모델]과 함께한 ${now} 화보 공개`, subtitle: `[협업 의미] — [시즌 대표 상품]` },
       "판매 성과·완판": { title: `${name} [상품명], [판매 성과 수치] 돌파`, subtitle: `[집계 기간·범위] 기준…[고객 반응]` },
     };
@@ -157,8 +182,13 @@ export function writeDraft({ kind, type, brand: b, keyword, month, source }: Dra
 
   /* ---- 기획기사 ---- */
   const angle = ANGLE[type] ?? ANGLE["소비 트렌드형"];
+  const sigWord = context?.signal ? ` ${context.signal}` : "";
   const change =
-    source === "글로벌 갭"
+    source === "시즌 이벤트" && context?.event
+      ? `${context.event}${josa(context.event, "을", "를")} 앞두고 ${context.social ?? `‘${kw}’ 관심이 커지는 시기`}`
+      : source === "사회 현상"
+      ? `랭킹 기사로 확인되는 ‘${kw}${sigWord}’ 흐름이 ${target}의 옷차림과 소비로 이어지는 지점`
+      : source === "글로벌 갭"
       ? `해외에서는 ‘${kw}’ 관련 이슈가 먼저 화제가 됐지만 국내 보도는 아직 적은 흐름`
       : source === "시즌 키워드"
         ? `해마다 이맘때 ‘${kw}’${josa(kw, "을", "를")} 찾는 ${target}${josa(target, "이", "가")} 다시 늘어나는 흐름`
@@ -166,6 +196,30 @@ export function writeDraft({ kind, type, brand: b, keyword, month, source }: Dra
   const topic = `${change}에 주목해, ${who}${ga} [고객에게서 발견한 점]을 ${angle.act}을 보여준다. [성과 수치·기간]을 근거로 ${angle.power}을 설명한다.`;
 
   const sub = (tail: string) => `${intro(b)}, ${tail}`;
+  // 사회 현상과 엮은 기획: 패션 밖의 흐름을 앞세우고 옷차림·소비로 연결
+  if (source === "사회 현상") {
+    return {
+      topic,
+      ...pickOf(kw + b.name, [
+        { title: `‘${kw}${sigWord}’ 뒤엔 옷차림이 있다…${target}${josa(target, "이", "가")} 꺼내 든 [아이템]`, subtitle: sub(`[그 흐름에서 발견한 고객 행동]을 [대표 상품]으로 연결…[성과 수치]`) },
+        { title: `${kw}${sigWord}에 ${now} 옷장도 움직였다…[아이템] 찾는 ${target}`, subtitle: sub(`[고객 발견]에서 출발한 [대표 상품]…[대표 반응]`) },
+        // 날씨·운동·여가처럼 '어디에 무엇을 입고 가는가'가 성립하는 흐름에만
+        ...(["날씨·시즌", "운동·여가", "연예·문화"].includes(context?.field ?? "")
+          ? [{ title: `“${kw}, 무엇을 입을까”…${target}의 새 고민에 답한 [아이템]`, subtitle: sub(`[사용 장면]에 맞춘 [대표 상품] 설계와 [성과 수치]`) }]
+          : []),
+      ]),
+    };
+  }
+  // 시즌 이벤트와 엮은 기획: 행사 자체(할인)가 아니라 그 시기의 생활 장면을 앞세움
+  if (source === "시즌 이벤트" && context?.event) {
+    return {
+      topic,
+      ...pickOf(kw + b.name, [
+        { title: `${context.event} 앞두고 ${target}${josa(target, "이", "가")} 먼저 챙기는 ‘${kw}’`, subtitle: sub(`[고객 발견]에서 출발한 [대표 상품]…[대표 반응]`) },
+        { title: `“${kw}, 무엇이 기준일까”…${context.event} 시즌 ${target}의 선택`, subtitle: sub(`[선택 기준]을 반영한 [대표 상품]과 [성과 수치]`) },
+      ]),
+    };
+  }
   if (source === "글로벌 갭" && type !== "사업 모델형") {
     return {
       topic,
@@ -237,25 +291,87 @@ export const weeksOfMonth = (m: number) =>
 
 export type PlannerPlan = Record<number, { topic: string; brand: string; owner: string; memo: string }>;
 
-const EVENT_BRANDS: Record<string, string[]> = {
-  수능: ["스파오", "뉴발란스"],
-  블랙프라이데이: ["스파오", "뉴발란스"],
-  설날: ["로이드"],
-  추석: ["로이드"],
-  어린이날: ["스파오키즈", "뉴발란스키즈"],
-  개학: ["스파오키즈", "뉴발란스키즈"],
-  크리스마스: ["스파오"],
-  어버이날: ["로이드"],
+/** 시즌 이벤트 → 할인 행사가 아니라 그 시기의 생활 장면·사회 흐름과 엮은 기획 소재 */
+const EVENT_ANGLE: Record<string, { brands: string[]; kw: string; social: string; type: (typeof FEATURE_TYPES)[number] }[]> = {
+  설날: [{ brands: ["로이드"], kw: "명절 가족 선물", social: "가족이 모이는 명절에 세대를 넘어 주고받는 선물·옷차림 문화", type: "소비 트렌드형" }],
+  추석: [{ brands: ["로이드"], kw: "명절 가족 선물", social: "가족이 모이는 명절에 세대를 넘어 주고받는 선물·옷차림 문화", type: "소비 트렌드형" }],
+  개학: [{ brands: ["스파오키즈", "뉴발란스키즈"], kw: "새 학기 등교룩", social: "새 학기마다 되풀이되는 아이 등교 준비와 그 기준", type: "소비 트렌드형" }],
+  어린이날: [{ brands: ["스파오키즈", "뉴발란스키즈"], kw: "어린이날 선물", social: "아이 한 명에게 가족의 관심과 지출이 모이는 '텐포켓' 소비 흐름", type: "소비 트렌드형" }],
+  어버이날: [{ brands: ["로이드"], kw: "부모님 선물", social: "부모 세대 선물을 실용과 취향으로 고르는 흐름", type: "소비 트렌드형" }],
+  수능: [{ brands: ["스파오", "뉴발란스"], kw: "수능 이후 첫 꾸밈", social: "수능을 마친 수험생이 처음 스스로 옷을 고르기 시작하는 시기", type: "소비 트렌드형" }],
+  크리스마스: [{ brands: ["스파오"], kw: "연말 패밀리 파자마", social: "연말 홈파티·가족 모임 문화와 함께 커지는 시즌 홈웨어", type: "소비 트렌드형" }],
 };
+
+/** 전체 분야 트렌드 요약 (주차별 흐름 문구) — /api/archive/trends?digest=1 */
+export type SocialDigestWeek = { week: string; from: string; items: { p: string; sig?: string; f: string; n: number; pr: number; sn: number; t: string }[] };
+const FIELD_BRANDS: Record<string, string[]> = {
+  "날씨·시즌": ["스파오", "뉴발란스"],
+  "운동·여가": ["뉴발란스"],
+  "연예·문화": ["미쏘", "후아유"],
+  "소비·유통": ["스파오"],
+  패션: ["스파오"],
+};
+
+/* ---------- 기획안 상세 기본값 (노션 '바로 복제해 쓰는 기획안'·'대표 사례 8건'의 내부 질문) ---------- */
+const OUTLINE_BY_TYPE: Record<string, string> = {
+  "소비 트렌드형": "① 변화: 왜 지금 이 이야기인가(소비자 선택의 변화·외부 근거)\n② 발견: 어디서 어떤 고객 행동을 봤나\n③ 실행: 그 발견으로 바꾼 사양·상품 구성(사양 나열 대신 '왜 이 사양인가')\n④ 성과: 기간·범위가 명확한 수치, 대표 반응\n⑤ 확장: 확정된 다음 계획",
+  "문화·역사 해설형": "① 변화: 과거의 아이템과 지금의 재해석\n② 발견: 왜 지금 다시 선택되는가\n③ 실행: 기존과 달리 설계한 점\n④ 성과: 고객 반응·판매 수치\n⑤ 확장: 시즌을 넘는 전개 근거",
+  "성장·역량형": "① 변화: 눈에 보이는 성과\n② 발견: 성과 뒤의 원인\n③ 실행: 누가 어떤 상품을 기획했고 역할이 어떻게 커졌나\n④ 성과: 핵심 수치(분모·범위 명시)\n⑤ 확장: 회사 역량과의 연결",
+  "브랜드 전략형": "① 변화: 고객의 생활 변화\n② 발견: 누구와 무엇을 함께 구매하는가\n③ 실행: 전략명과 상품군 구성\n④ 성과: 상품군 성장률·비중 변화\n⑤ 확장: 라이프스타일로의 확장",
+  "조직·혁신형": "① 변화: 현장의 문제(기존 업무 병목)\n② 발견: 무엇이 속도를 막았나\n③ 실행: 달라진 업무 방식·사람이 판단하는 지점\n④ 성과: 동일 업무의 전후 비교\n⑤ 확장: 적용 범위와 확대 계획",
+  "사업 모델형": "① 변화: 업계의 질문\n② 발견: 고객 조사로 확인한 요구\n③ 실행: 상품·생산·매장·채널을 잇는 구조\n④ 성과: 유입·가입·판매 지표(집계 단위 명시)\n⑤ 확장: 재생산·학습과 다음 실행",
+};
+export const MEETING_QUESTIONS: Record<string, string[]> = {
+  공통: [
+    "이번 기사 이후 고객·업계가 우리를 어떻게 보기를 원하는가? 지금 알려야 하는 이유는?",
+    "어디에서 어떤 고객 행동을 봤는가? 기존 생각과 달랐던 점은?",
+    "그 발견으로 상품·가격·생산·매장·업무 중 무엇을 바꿨는가? 누가 결정했는가?",
+    "무엇이 얼마나 개선됐는가? 비교 기간과 대상은? 전체 성장과 특정 상품 성장을 구분할 수 있는가?",
+    "공개 가능한 수치·사진·표현은 어디까지인가? 별도 검토가 필요한 내용은?",
+  ],
+  "소비 트렌드형": ["고객이 기존 상품에서 불편해한 것은?", "관찰 뒤 바꾼 구체적 사양은?", "완판 기록의 회차·색상·시점, 판매 수치의 집계 범위는?"],
+  "문화·역사 해설형": ["기존 아이템과 달라진 점은?", "이 계절·상황에도 가능한 이유는?", "한 시즌 이후 계속 전개할 근거는?"],
+  "성장·역량형": ["글로벌 본사 상품과 자체 기획 상품을 구분하는 기준은? 비중의 분모는?", "기획 권한은 언제 어떤 계기로 확대됐나?", "'기획'과 '생산' 주체·국가를 각각 확인했나?"],
+  "브랜드 전략형": ["누구와 무엇을 함께 구매하는가?", "전략이 드러나는 상품군의 성장률·비중은?", "슬로건 외에 실제로 달라진 상품 구성은?"],
+  "조직·혁신형": ["예전에는 누구의 승인이 필요했고 지금은 누가 결정하는가?", "실제 사례의 시작과 출시 시점은?", "속도 비교를 동일 업무·시작점·종료점으로 맞췄나?"],
+  "사업 모델형": ["고객 조사 뒤 실제 바뀐 디자인·품목은?", "신규 고객과 기존 팬을 어떻게 구분하는가?", "유입이 가입·구매로 이어졌는가? 리오더 품목과 성과는?"],
+};
+
+export function defaultDetail(r: Pick<PlanRow, "kind" | "type" | "evidence" | "brand" | "keyword" | "reporterName" | "press">): PlanDetail {
+  const b = brandByName(r.brand) ?? CORPORATE;
+  const angle = ANGLE[r.type] ?? ANGLE["소비 트렌드형"];
+  return {
+    why: r.evidence ? `${r.evidence}\n→ [이 흐름이 지금 독자에게 중요한 이유 한 문장]` : "[시장·고객 변화와 근거]",
+    message: r.kind === "기획기사" ? `${angle.power} (${b.name === CORPORATE.name ? "이랜드월드" : `${b.name}`} 사례)` : "[이 소식으로 전할 브랜드 경쟁력]",
+    ebg: "[고객에게서 발견한 사실] → [이를 해석한 질문] → [실제 바꾼 내용] → [고객 반응·성과] → [다음 실행]",
+    proof: "1. [수치] · [기간] · [범위] · [출처·확인 담당]\n2. [수치] · [기간] · [범위] · [출처·확인 담당]",
+    outline: r.kind === "기획기사" ? OUTLINE_BY_TYPE[r.type] ?? OUTLINE_BY_TYPE["소비 트렌드형"] : "리드: 누가·언제·무엇을 · 2문단: 배경·고객 효용 · 3문단: 상품·일정 · 관계자 멘트",
+    ask: `${r.reporterName ? `${r.reporterName}(${r.press}) — ` : ""}이 주제에서 독자에게 가장 흥미로운 부분 / 상품·시장·기업 전략 중 더 깊이 다룰 쪽 / 추가로 필요한 비교 수치·과거 기준점·인터뷰 대상 / 사진·자료 전달 시점과 예상 게재 일정`,
+    todo: "[항목] / [담당자] / [확인 기한]",
+    photos: "[주장과 연결되는 사진·화면 / 캡션]",
+    approval: "[확인 상태와 최종 승인본]",
+  };
+}
+
+/** 노션 '표현 점검' 기준 — 헤드라인·부제·기획 문장에서 근거 확인이 필요한 표현 */
+export function expressionWarnings(text: string): string[] {
+  const out: string[] = [];
+  if (/최초|유일|역대|최대|1위|넘버원|No\.?1/i.test(text)) out.push("'최초·역대·1위'는 범위와 근거가 확인된 경우에만 씁니다.");
+  if (/끝났다|끝내|종말|전면|모두가|모든/.test(text)) out.push("변화를 단정하지 말고 확인된 고객 선택의 변화 수준으로 표현합니다.");
+  if (/완판|품절|매진|오픈런/.test(text)) out.push("완판·품절은 회차·색상·시점 등 기준을 확인해 적습니다.");
+  if (/\d+\s*(%|배)|증가|성장/.test(text)) out.push("수치는 비교 기준(전년·평소 대비)과 집계 범위를 함께 확인합니다.");
+  if (isPromo(text)) out.push("할인·혜택 내용은 기사 소재로 쓰지 않습니다.");
+  return out;
+}
 
 export function generateMonth(
   month: number,
-  ctx: { seasons: SeasonKeyword[]; globalDays: GlobalDay[]; planner: PlannerPlan; reporters: Reporter[]; book: AddressEntry[] }
+  ctx: { seasons: SeasonKeyword[]; globalDays: GlobalDay[]; planner: PlannerPlan; reporters: Reporter[]; book: AddressEntry[]; social?: SocialDigestWeek[] }
 ): PlanRow[] {
   const weeks = weeksOfMonth(month);
   const rows: PlanRow[] = [];
   const assigned = new Map<string, number>(); // 한 기자에게 몰리지 않도록 상위 3명 중 배정이 적은 기자 선택
-  const pick = (r: Omit<PlanRow, "id" | "reporter" | "reporterName" | "press" | "status" | "memo" | "auto">): PlanRow => {
+  const pick = (r: Omit<PlanRow, "id" | "reporter" | "reporterName" | "press" | "status" | "memo" | "auto" | "v" | "plan">): PlanRow => {
     const top = recommendReporters(r, ctx.reporters, ctx.book, 3);
     const rec = [...top].sort((a, c) => (assigned.get(a.id) ?? 0) - (assigned.get(c.id) ?? 0))[0];
     if (rec) assigned.set(rec.id, (assigned.get(rec.id) ?? 0) + 1);
@@ -268,6 +384,7 @@ export function generateMonth(
       status: "아이디어",
       memo: "",
       auto: true,
+      v: DRAFT_VERSION,
     };
   };
 
@@ -288,7 +405,7 @@ export function generateMonth(
   // ② 시즌 키워드 (배포 권장 주차가 이 달인 것)
   const seen = new Set<string>();
   for (const s of ctx.seasons.filter((s) => weeks.includes(s.pitchWeek)).slice(0, 20)) {
-    if (s.isBrand) continue; // 경쟁 브랜드명 자체는 소재가 아님
+    if (s.isBrand || isPromo(s.keyword)) continue; // 경쟁 브랜드명·할인 행사는 소재가 아님
     const brands = brandsForKeyword(s.keyword).slice(0, 2);
     for (const b of brands) {
       const key = `${b.name}-${s.keyword}`;
@@ -310,7 +427,7 @@ export function generateMonth(
   for (const d of ctx.globalDays) {
     if (+d.date.slice(5, 7) !== month) continue;
     for (const i of d.issues) {
-      if (i.kr < 0 || gapLevel(i) === "covered") continue;
+      if (i.kr < 0 || gapLevel(i) === "covered" || isPromo(i.name)) continue;
       const a = agg.get(i.id) ?? { id: i.id, name: i.name, cat: i.cat, sources: 0, kr: 0, dates: [] };
       a.sources += i.sources.length;
       a.kr += i.kr;
@@ -333,21 +450,65 @@ export function generateMonth(
     );
   }
 
-  // ④ 시즌 이벤트 (설·추석·수능·블프·어린이날 등) — 배포는 이벤트 1주 전, 배포 주가 이 달인 것
+  // ④ 시즌 이벤트 — 할인 행사가 아니라 그 시기의 생활 장면과 엮은 기획기사. 배포는 이벤트 1주 전
   for (const pw of weeks) {
     const w = pw + 1;
     for (const e of eventsInWeek(PLAN_YEAR, w)) {
-      for (const name of EVENT_BRANDS[e.name] ?? []) {
-        const b = brandByName(name)!;
-        rows.push(
-          pick({
-            month, week: pw, brand: b.name, kind: "보도자료", type: "프로모션·기획전", source: "시즌 이벤트", keyword: e.name,
-            evidence: `${e.name} ${e.date} (${w}주차) — 1주 전 배포 기준`,
-            ...writeDraft({ kind: "보도자료", type: "프로모션·기획전", brand: b, keyword: e.name, month, source: "시즌 이벤트" }),
-          })
-        );
+      for (const ang of EVENT_ANGLE[e.name] ?? []) {
+        for (const name of ang.brands) {
+          const b = brandByName(name)!;
+          rows.push(
+            pick({
+              month, week: pw, brand: b.name, kind: "기획기사", type: ang.type, source: "시즌 이벤트", keyword: ang.kw,
+              evidence: `${e.name} ${e.date} (${w}주차) — 1주 전 배포 · 엮을 흐름: ${ang.social}`,
+              ...writeDraft({ kind: "기획기사", type: ang.type, brand: b, keyword: ang.kw, month, source: "시즌 이벤트", context: { event: e.name, social: ang.social } }),
+            })
+          );
+        }
       }
     }
+  }
+
+  // ⑤ 사회 현상: 과거 같은 달 전체 분야 랭킹에서 '인기·열풍·품절' 같은 흐름과 함께 나온 문구 (패션 밖 흐름 포함)
+  const soc = new Map<string, { p: string; sig: Map<string, number>; f: string; n: number; sn: number; pr: number; years: Set<string>; t: string }>();
+  for (const wk of ctx.social ?? []) {
+    if (+wk.from.slice(5, 7) !== month) continue;
+    for (const it of wk.items) {
+      if (isPromo(it.p) || isPromo(it.t)) continue;
+      const a = soc.get(it.p) ?? { p: it.p, sig: new Map<string, number>(), f: it.f, n: 0, sn: 0, pr: 0, years: new Set<string>(), t: it.t };
+      a.n += it.n;
+      a.sn += it.sn;
+      a.pr = Math.max(a.pr, it.pr);
+      a.years.add(wk.from.slice(0, 4));
+      if (it.sig) a.sig.set(it.sig, (a.sig.get(it.sig) ?? 0) + it.sn);
+      soc.set(it.p, a);
+    }
+  }
+  const socialTop = [...soc.values()]
+    .filter((a) => {
+      const two = a.p.includes(" ");
+      // 흐름 단어가 이 문구와 실제로 붙어 나온 경우(기사 30% 이상)만 — '쿠팡'·'AI'처럼 늘 나오는 단어는 제외
+      if (a.sn < Math.max(2, a.n * 0.3)) return false;
+      // 한 단어는 날씨·운동·패션처럼 그 자체로 생활 장면인 것만 ('러닝', '한파'), 나머지는 두 단어 문구만 ('다이소 대란')
+      // (분야는 기사 제목이 아니라 문구 자체로 판단 — '좋다고', '일가족' 같은 말이 섞이지 않게)
+      if (!two && (!["날씨·시즌", "운동·여가", "패션"].includes(fieldOf(a.p)) || /^(패션|스타일|옷|의류)$/.test(a.p))) return false;
+      if (/수능|설날|추석|개학|어린이날|어버이날|크리스마스/.test(a.p)) return false; // 시즌 이벤트로 따로 다룸
+      return !!FIELD_BRANDS[a.f] || (a.f === "일반" && a.years.size >= 2);
+    })
+    .sort((a, c) => c.years.size - a.years.size || c.sn * c.pr - a.sn * a.pr)
+    .slice(0, 3);
+  for (const a of socialTop) {
+    const sig = [...a.sig.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
+    const words = a.p.split(" ");
+    const direct = words.flatMap((w) => brandsForKeyword(w));
+    const b = direct[0] ?? brandByName((FIELD_BRANDS[a.f] ?? ["스파오"])[0]) ?? CORPORATE;
+    rows.push(
+      pick({
+        month, week: midWeek, brand: b.name, kind: "기획기사", type: "소비 트렌드형", source: "사회 현상", keyword: a.p,
+        evidence: `${[...a.years].sort().join("·")}년 ${month}월 전체 분야 랭킹 '${a.p}${sig ? ` ${sig}` : ""}' 기사 ${a.n}건·매체 ${a.pr}곳 (${a.f}) · 예: ${a.t}`,
+        ...writeDraft({ kind: "기획기사", type: "소비 트렌드형", brand: b, keyword: a.p, month, source: "사회 현상", context: { signal: sig, field: a.f } }),
+      })
+    );
   }
 
   return rows.sort((a, c) => a.week - c.week || a.brand.localeCompare(c.brand, "ko"));
@@ -363,7 +524,7 @@ export function bookingDate(row: Pick<PlanRow, "kind" | "week">) {
 
 export const blankRow = (month: number): PlanRow => ({
   id: newId(), month, week: weeksOfMonth(month)[0] ?? 1, brand: "", kind: "기획기사", type: "소비 트렌드형", source: "직접 입력",
-  keyword: "", evidence: "", topic: "", title: "", subtitle: "", reporter: "", reporterName: "", press: "", status: "아이디어", memo: "", auto: false,
+  keyword: "", evidence: "", topic: "", title: "", subtitle: "", reporter: "", reporterName: "", press: "", status: "아이디어", memo: "", auto: false, v: DRAFT_VERSION,
 });
 
 export const PLAN_BRANDS = ALL_PLAN_BRANDS.map((b) => b.name);

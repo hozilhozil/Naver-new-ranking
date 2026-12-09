@@ -22,7 +22,7 @@ const PARTICLES = [
   "은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만", "랑",
 ].sort((a, b) => b.length - a.length);
 
-function normalize(token: string): string | null {
+export function normalize(token: string): string | null {
   let t = token.trim();
   if (!t) return null;
   // 영문·숫자만인 경우

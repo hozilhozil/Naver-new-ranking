@@ -13,6 +13,7 @@ import {
 import { BRAND_GROUP_OF } from "@/lib/brands";
 import { useFashionArchive } from "@/lib/useFashionArchive";
 import { Notice, TabHeader } from "./ReportersTab";
+import AllTrends from "./AllTrends";
 
 const RANGES = [
   { id: 4, label: "최근 4주" },
@@ -77,7 +78,7 @@ export default function TrendsTab() {
 
   return (
     <div>
-      <TabHeader title="트렌드 리포트" desc="패션 랭킹 기사로 본 지금의 흐름: 급상승 키워드, 다가오는 배포 시점, 이랜드 점유율, 랭킹에 잘 오르는 기사 앵글.">
+      <TabHeader title="트렌드 리포트" desc="모든 분야 랭킹 기사의 이슈 흐름과, 패션 랭킹 기사로 본 급상승 키워드·배포 시점·이랜드 점유율·잘 오르는 앵글.">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-slate-400">기간 (점유율·앵글·브랜드)</span>
           {RANGES.map((r) => (
@@ -96,6 +97,9 @@ export default function TrendsTab() {
       <div className="mx-auto max-w-[1600px] space-y-5 px-4 py-6 sm:px-6">
         {loading && <p className="py-20 text-center text-sm text-slate-500">데이터를 불러오는 중…</p>}
         {error && <Notice tone="red">불러오지 못했습니다: {error}</Notice>}
+
+        {/* 전체 분야 이슈 흐름 (패션 외 기사 포함) */}
+        <AllTrends />
 
         {!loading && !error && (
           <>

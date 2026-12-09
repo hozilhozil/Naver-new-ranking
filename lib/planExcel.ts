@@ -2,11 +2,11 @@
 
 // 마스터플랜 엑셀(.xlsx) 내보내기·불러오기 — 시트: 월별 계획 / 월별 요약 / 기자별 피칭 / 기획안 양식
 import type { AddressEntry, PlanRow } from "./masterPlan";
-import { bookingDate, findAddress, PLAN_BRANDS, PLAN_YEAR, STATUSES } from "./masterPlan";
+import { bookingDate, defaultDetail, findAddress, PLAN_BRANDS, PLAN_YEAR, STATUSES } from "./masterPlan";
 import { weekRangeLabel, type Reporter } from "./insights";
 
 const PLAN_HEAD = [
-  "월", "주차", "기간", "브랜드", "기사 구분", "유형", "진행 상태", "키워드·이슈", "출처", "근거", "기획 문장", "가제", "부제",
+  "월", "주차", "기간", "브랜드", "기사 구분", "유형", "진행 상태", "키워드·이슈", "출처", "근거", "기획 문장", "헤드라인", "부제",
   "기자", "매체", "랭킹 등급", "내부 중요도", "부킹일(D-7)", "메모",
 ];
 
@@ -45,7 +45,7 @@ export async function exportPlanXlsx(rows: PlanRow[], reporters: Reporter[], boo
   const byRep = new Map<string, PlanRow[]>();
   for (const r of sorted) if (r.reporterName) byRep.set(`${r.reporterName}|${r.press}`, [...(byRep.get(`${r.reporterName}|${r.press}`) ?? []), r]);
   const pitch = [
-    ["기자", "매체", "랭킹 등급", "내부 중요도", "건수", "피칭 계획 (월·브랜드·가제)"],
+    ["기자", "매체", "랭킹 등급", "내부 중요도", "건수", "피칭 계획 (월·브랜드·헤드라인)"],
     ...[...byRep.entries()]
       .sort((a, b) => b[1].length - a[1].length)
       .map(([, list]) => [
@@ -54,16 +54,17 @@ export async function exportPlanXlsx(rows: PlanRow[], reporters: Reporter[], boo
       ]),
   ];
 
-  // 4. 기획안 양식 (노션 '바로 복제해 쓰는 기획안' 항목)
+  // 4. 기획안 양식 (노션 '바로 복제해 쓰는 기획안' 항목 — 화면의 '기획안 상세'에 적은 내용)
   const form = [
-    ["월·주차", "브랜드", "기획 주제", "독자가 지금 관심을 가질 이유", "회사 핵심 메시지", "대표 EBG 스토리 / 업무 변화", "공개 가능한 근거 (수치 2~3개)", "가제 / 부제", "본문 구성", "기자에게 확인할 것", "내부 보완 과제", "준비할 사진", "공개 범위·품의"],
+    ["월·주차", "브랜드", "기획 주제", "독자가 지금 관심을 가질 이유", "회사 핵심 메시지", "대표 EBG 스토리 / 업무 변화", "공개 가능한 근거 (수치 2~3개)", "헤드라인 / 부제", "본문 구성", "기자에게 확인할 것", "내부 보완 과제", "준비할 사진", "공개 범위·품의"],
     ...sorted
       .filter((r) => r.kind === "기획기사")
-      .map((r) => [
-        `${r.month}월 ${r.week}주차`, r.brand, r.topic, r.evidence, "[이랜드월드·브랜드의 어떤 경쟁력을 보여줄 것인가]", "[발견 → 실행 → 결과]",
-        "[수치 · 기간 · 범위 · 출처]", `${r.title} / ${r.subtitle}`, "변화 / 발견 / 실행 / 성과 / 확장",
-        `관심 지점·추가 취재·사진·일정${r.reporterName ? ` (${r.reporterName} ${r.press})` : ""}`, "[항목 / 담당자 / 확인 기한]", "[주장과 연결되는 사진·화면·캡션]", "[확인 상태와 최종 승인본]",
-      ]),
+      .map((r) => {
+        const d = { ...defaultDetail(r), ...(r.plan ?? {}) };
+        return [
+          `${r.month}월 ${r.week}주차`, r.brand, r.topic, d.why, d.message, d.ebg, d.proof, `${r.title} / ${r.subtitle}`, d.outline, d.ask, d.todo, d.photos, d.approval,
+        ];
+      }),
   ];
 
   const wb = XLSX.utils.book_new();
@@ -76,7 +77,7 @@ export async function exportPlanXlsx(rows: PlanRow[], reporters: Reporter[], boo
   add("월별 계획", plan, [5, 7, 12, 10, 9, 14, 10, 16, 10, 40, 60, 40, 45, 9, 12, 8, 9, 12, 30]);
   add("월별 요약", summary, [6, ...brands.map(() => 9), 9, 9, 7]);
   add("기자별 피칭", pitch, [9, 14, 9, 10, 6, 90]);
-  add("기획안 양식", form, [12, 10, 60, 40, 30, 30, 30, 50, 28, 35, 25, 25, 20]);
+  add("기획안 양식", form, [12, 10, 60, 45, 40, 40, 40, 55, 55, 50, 30, 30, 22]);
   XLSX.writeFile(wb, `2027_월별_알리기_마스터플랜.xlsx`);
 }
 
@@ -105,7 +106,7 @@ export async function importPlanXlsx(file: File, reporters: Reporter[]): Promise
         keyword: s(d["키워드·이슈"]),
         evidence: s(d["근거"]),
         topic: s(d["기획 문장"]),
-        title: s(d["가제"]),
+        title: s(d["헤드라인"]) || s(d["가제"]),
         subtitle: s(d["부제"]),
         reporter: rep?.id ?? "",
         reporterName: name,
