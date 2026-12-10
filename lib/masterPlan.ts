@@ -32,7 +32,7 @@ export const PROMO = /할인|세일|특가|블프|블랙\s?프라이데이|쿠�
 export const isPromo = (text: string) => PROMO.test(text);
 
 /** 초안 생성 방식 버전 — 올리면 손대지 않은 예전 추천 행을 새 방식으로 다시 만듦 */
-export const DRAFT_VERSION = 4;
+export const DRAFT_VERSION = 5;
 
 /** 노션 '바로 복제해 쓰는 기획안' 항목 */
 export type PlanDetail = {
@@ -333,12 +333,27 @@ const OUTLINE_BY_TYPE: Record<string, string> = {
   "조직·혁신형": "① 변화: 현장의 문제(기존 업무 병목)\n② 발견: 무엇이 속도를 막았나\n③ 실행: 달라진 업무 방식·사람이 판단하는 지점\n④ 성과: 동일 업무의 전후 비교\n⑤ 확장: 적용 범위와 확대 계획",
   "사업 모델형": "① 변화: 업계의 질문\n② 발견: 고객 조사로 확인한 요구\n③ 실행: 상품·생산·매장·채널을 잇는 구조\n④ 성과: 유입·가입·판매 지표(집계 단위 명시)\n⑤ 확장: 재생산·학습과 다음 실행",
 };
+/** 노션 '리드: 시장 상황이나 실제 장면으로 독자를 들여보낸다' — 유형별 리드 출발점 */
+const LEAD_BY_TYPE: Record<string, string> = {
+  "소비 트렌드형": "소비자 선택의 변화(예: 겨울 신발을 고르는 기준의 변화)",
+  "문화·역사 해설형": "과거의 아이템이 다시 선택되는 현상",
+  "성장·역량형": "눈에 보이는 성과와 그 뒤의 질문",
+  "브랜드 전략형": "고객의 생활 변화(예: 가족이 함께하는 쇼핑 경험)",
+  "조직·혁신형": "현장의 문제(예: 기획부터 판매까지 걸리는 시간)",
+  "사업 모델형": "업계의 질문이나 확인된 현장 장면(예: 매장 대기 줄)",
+};
+const leadGuide = (type: string) =>
+  `리드: ${LEAD_BY_TYPE[type] ?? LEAD_BY_TYPE["소비 트렌드형"]}로 시작\n` +
+  "  [현상·장면 1문단] → [이 변화가 중요한 이유 1문단] → [이랜드월드·브랜드 사례로 연결 1문단]\n" +
+  "  ※ 실제로 확인된 장면이 없으면 가상의 고객을 만들지 말고, 확인 가능한 시장 변화로 도입\n";
+
 export const MEETING_QUESTIONS: Record<string, string[]> = {
   공통: [
     "이번 기사 이후 고객·업계가 우리를 어떻게 보기를 원하는가? 지금 알려야 하는 이유는?",
     "어디에서 어떤 고객 행동을 봤는가? 기존 생각과 달랐던 점은?",
     "그 발견으로 상품·가격·생산·매장·업무 중 무엇을 바꿨는가? 누가 결정했는가?",
     "무엇이 얼마나 개선됐는가? 비교 기간과 대상은? 전체 성장과 특정 상품 성장을 구분할 수 있는가?",
+    "예상과 다른 반응은 무엇이었나? 이를 다음 기획에 어떻게 반영했나? 확정된 다음 계획과 목표를 구분할 수 있는가?",
     "공개 가능한 수치·사진·표현은 어디까지인가? 별도 검토가 필요한 내용은?",
   ],
   "소비 트렌드형": ["고객이 기존 상품에서 불편해한 것은?", "관찰 뒤 바꾼 구체적 사양은?", "완판 기록의 회차·색상·시점, 판매 수치의 집계 범위는?"],
@@ -354,10 +369,13 @@ export function defaultDetail(r: Pick<PlanRow, "kind" | "type" | "evidence" | "b
   const angle = ANGLE[r.type] ?? ANGLE["소비 트렌드형"];
   return {
     why: r.evidence ? `${r.evidence}\n→ [이 흐름이 지금 독자에게 중요한 이유 한 문장]` : "[시장·고객 변화와 근거]",
-    message: r.kind === "기획기사" ? `${angle.power} (${b.name === CORPORATE.name ? "이랜드월드" : `${b.name}`} 사례)` : "[이 소식으로 전할 브랜드 경쟁력]",
+    message:
+      r.kind === "기획기사"
+        ? `${angle.power} (${b.name === CORPORATE.name ? "이랜드월드" : `${b.name}`} 사례)\n※ 중심 메시지는 하나만 — 매출 성장·채용 브랜딩·고객 확대 등 나머지는 근거나 후속 기획으로 배치`
+        : "[이 소식으로 전할 브랜드 경쟁력]",
     ebg: "[고객에게서 발견한 사실] → [이를 해석한 질문] → [실제 바꾼 내용] → [고객 반응·성과] → [다음 실행]",
     proof: "1. [수치] · [기간] · [범위] · [출처·확인 담당]\n2. [수치] · [기간] · [범위] · [출처·확인 담당]",
-    outline: r.kind === "기획기사" ? OUTLINE_BY_TYPE[r.type] ?? OUTLINE_BY_TYPE["소비 트렌드형"] : "리드: 누가·언제·무엇을 · 2문단: 배경·고객 효용 · 3문단: 상품·일정 · 관계자 멘트",
+    outline: r.kind === "기획기사" ? leadGuide(r.type) + (OUTLINE_BY_TYPE[r.type] ?? OUTLINE_BY_TYPE["소비 트렌드형"]) : "리드: 누가·언제·무엇을 · 2문단: 배경·고객 효용 · 3문단: 상품·일정 · 관계자 멘트",
     ask: `${r.reporterName ? `${r.reporterName}(${r.press}) — ` : ""}이 주제에서 독자에게 가장 흥미로운 부분 / 상품·시장·기업 전략 중 더 깊이 다룰 쪽 / 추가로 필요한 비교 수치·과거 기준점·인터뷰 대상 / 사진·자료 전달 시점과 예상 게재 일정`,
     todo: "[항목] / [담당자] / [확인 기한]",
     photos: "[주장과 연결되는 사진·화면 / 캡션]",
@@ -374,6 +392,31 @@ export function expressionWarnings(text: string): string[] {
   if (/\d+\s*(%|배)|증가|성장/.test(text)) out.push("수치는 비교 기준(전년·평소 대비)과 집계 범위를 함께 확인합니다.");
   if (isPromo(text)) out.push("할인·혜택 내용은 기사 소재로 쓰지 않습니다.");
   return out;
+}
+
+/** 노션 '헤드라인·부제' 규칙 — 제목은 변화 하나, 부제는 브랜드와 증명 */
+export function headlineChecks(title: string, subtitle: string, brand: string): string[] {
+  const out: string[] = [];
+  if (!title.trim()) return out;
+  const both = `${title} ${subtitle}`;
+  const name = brand || "이랜드월드";
+  if (!both.includes(name) && !/이랜드/.test(both))
+    out.push(`제목·부제에 기업·브랜드명이 없습니다. 첫 브랜드 소개 문단에서 이랜드월드와 ${name}의 관계를 분명히 밝힙니다.`);
+  const subs = subtitle.split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  if (subs.length > 1) out.push("부제가 여러 개면 시장 변화·실행·성과를 하나씩 맡기고 같은 내용을 반복하지 않습니다.");
+  const words = (x: string) => new Set((x.replace(/\[[^\]]*\]/g, " ").match(/[가-힣A-Za-z0-9]{2,}/g) ?? []).filter((w) => w !== name && !/^(이랜드월드|전개하는|브랜드)$/.test(w)));
+  const tw = words(title);
+  const dup = [...words(subtitle)].filter((w) => tw.has(w));
+  if (dup.length >= 3) out.push(`부제가 제목의 표현(${dup.slice(0, 3).join("·")})을 되풀이합니다. 부제에는 그 변화를 증명할 브랜드·실행·성과를 담습니다.`);
+  return out;
+}
+
+/** 노션 '중심 메시지를 고른다' — 여러 메시지를 같은 비중으로 넣었는지 */
+export function messageFocusWarning(message: string): string | null {
+  const body = message.replace(/※.*$/gm, "");
+  const groups = [/매출|실적|성장/, /채용|인재|조직문화/, /가족|고객 확대|신규 고객/, /글로벌|해외|수출/, /ESG|사회공헌|친환경/, /AI|AX|디지털/];
+  const hit = groups.filter((g) => g.test(body)).length;
+  return hit >= 3 ? "메시지가 여러 갈래입니다. 이번 기사에 필요한 중심 메시지 하나를 고르고 나머지는 근거나 후속 기획으로 옮깁니다." : null;
 }
 
 export function generateMonth(

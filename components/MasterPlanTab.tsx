@@ -13,6 +13,8 @@ import {
   defaultDetail,
   DRAFT_VERSION,
   expressionWarnings,
+  headlineChecks,
+  messageFocusWarning,
   FEATURE_TYPES,
   MEETING_QUESTIONS,
   findAddress,
@@ -361,7 +363,10 @@ function PlanCard({
 }) {
   const [showRec, setShowRec] = useState(false);
   const [showDetail, setShowDetail] = useState(false);
-  const warnings = useMemo(() => expressionWarnings(`${r.title} ${r.subtitle}`), [r.title, r.subtitle]);
+  const warnings = useMemo(
+    () => [...expressionWarnings(`${r.title} ${r.subtitle}`), ...(r.kind === "기획기사" ? headlineChecks(r.title, r.subtitle, r.brand) : [])],
+    [r.title, r.subtitle, r.brand, r.kind]
+  );
   const detail: PlanDetail = { ...defaultDetail(r), ...(r.plan ?? {}) };
   const setDetail = (k: keyof PlanDetail, v: string) => onChange({ plan: { ...(r.plan ?? {}), [k]: v } });
   const recs = useMemo(() => recommendReporters(r, reporters, book, 6), [r.keyword, r.brand, reporters, book]);
@@ -615,6 +620,7 @@ function PlanCard({
               <label key={k} className={k === "outline" || k === "ask" ? "md:col-span-1" : ""}>
                 <span className="block text-[11px] font-semibold text-slate-500">{label}</span>
                 <textarea value={detail[k]} onChange={(e) => setDetail(k, e.target.value)} rows={rowsN} className={`${input} resize-y text-xs leading-relaxed`} />
+                {k === "message" && messageFocusWarning(detail.message) && <span className="mt-0.5 block text-[11px] text-amber-700">{messageFocusWarning(detail.message)}</span>}
               </label>
             ))}
           </div>

@@ -369,14 +369,38 @@ export function headlineCandidates(opts: { keyword: string; brand: string; month
   const natural = ["cold", "heat", "rain", "season"].includes(fit.theme?.id ?? "");
   const flow = signal ? kwLabel : natural ? kw : `‘${kw}’ 흐름`;
   const all: Candidate[] = [];
+  // 노션 기존 제목의 대구 구조 ("운동화로 시작했지만, 의류로 증명했다" / "옷이 아니라 경험을 입는다")
+  const verb = ["sports", "kidsShoes", "shoes"].includes(p.cat) ? "신는다" : p.cat === "jewelry" ? "찬다" : "입는다";
+  const contrast: Candidate[] = [];
 
   if (fit.theme?.id === "item") {
+    contrast.push({
+      form: "대구",
+      title: `“한철 유행인 줄 알았는데”…${now}에도 ${target}${t_} 찾는 ‘${kw}’`,
+      subtitle: `${p.intro} — [재구매·재생산 근거]와 [시즌을 넘는 전개 계획]`,
+    });
     // 패션 아이템 자체가 소재일 때: 아이템의 재등장·선택 기준을 앞세움
     all.push({ form: "해설", title: `왜 지금 ‘${kw}’인가…${target}${t_} 다시 찾는 이유`, subtitle: `${p.intro}, [고객 발견]에서 출발한 [대표 상품]…[대표 반응]` });
     all.push({ form: "문화·역사", title: `“유행은 돌고 돈다”…${now} 다시 돌아온 ‘${kw}’`, subtitle: `[과거 유행 배경]부터 지금의 재해석까지 — ${p.intro}의 [대표 상품]` });
     all.push({ form: "성과", title: `‘${kw}’ [판매 수치]…${now} ${name}${n_} 먼저 웃었다`, subtitle: `[집계 기간·범위] 기준 — ${p.strength}${st_} 만든 결과` });
     all.push({ form: "선택 기준", title: `“${kw}도 고르는 기준이 있다”…${now} 지갑 연 ${target}`, subtitle: `${p.intro}, [선택 기준]을 반영한 [대표 상품]과 [성과 수치]` });
   } else {
+    contrast.push({
+      form: "대구",
+      title: `“${flow}에 샀지만, ${scene}에서 매일 ${verb}”…${name} ${item}`,
+      subtitle: `${p.intro}, [고객 발견]을 반영한 [대표 상품]…[기간] [성과 수치]`,
+    });
+    contrast.push({
+      form: "대구",
+      title: `“${item}${josa(item, "은", "는")} 어디에나 있지만, ${scene}에 맞춘 건 다르다”…${flow} 속 ${name}`,
+      subtitle: `${p.strength}${st_} 만든 차이 — [실행 내용]과 [대표 반응]`,
+    });
+    if (old)
+      contrast.push({
+        form: "대구",
+        title: `“${old}${josa(old, "이", "가")} 아니라 ${item}”…${scene}의 기준을 바꾼 ${target}`,
+        subtitle: `${flow} 속 ${p.intro}의 [대표 상품]…[성과 수치]`,
+      });
     if (old && fit.theme?.id !== "luxury") {
       all.push({
         form: "통념 질문",
@@ -420,7 +444,9 @@ export function headlineCandidates(opts: { keyword: string; brand: string; month
   }
   // 같은 조합에서도 seed에 따라 순서를 돌려 다른 묶음이 앞에 오게
   const start = ([...(kw + brand)].reduce((a, ch) => a + ch.charCodeAt(0), 0) + seed * 2) % all.length;
-  const rotated = [...all.slice(start), ...all.slice(0, start)];
+  const rotated = [...all.slice(start), ...all.slice(0, start)].slice(0, 3);
+  // 대구형 하나는 늘 포함 — seed마다 다른 대구 문장
+  if (contrast.length) rotated.splice((seed % 3) + 1, 0, contrast[(seed + start) % contrast.length]);
   return { fit, list: rotated.slice(0, 4) };
 }
 
