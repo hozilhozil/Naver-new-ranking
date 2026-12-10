@@ -5,6 +5,7 @@ import { reporterRanking, type Reporter } from "@/lib/insights";
 import { downloadCsv, useFashionArchive, useLocalStore } from "@/lib/useFashionArchive";
 import { subscriberLabel } from "@/lib/subscribers";
 import { TONE_LABEL } from "@/lib/sentiment";
+import { BEAT_FILTERS, BEAT_STALE_DAYS, daysSince, matchBeat, useBeatList, type BeatEntry, type BeatTags } from "@/lib/beatList";
 
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -47,11 +48,30 @@ export default function ReportersTab() {
   const [sort, setSort] = useState<"score" | "count" | "recent">("score");
   const [openId, setOpenId] = useState<string | null>(null);
   const [contacts] = useLocalStore<Contact[]>(CONTACT_KEY, []);
+  const beat = useBeatList();
+  const [beatOnly, setBeatOnly] = useState(false);
+  const [beatFilter, setBeatFilter] = useState<string | null>(null);
+  // 랭킹 기자 ↔ 출입기자 명단 (이름·매체가 모두 같을 때만)
+  const beatOf = useMemo(() => {
+    const m = new Map<string, { e: BeatEntry; t: BeatTags }>();
+    for (const r of reporters) {
+      const x = matchBeat(beat.index, r.name, r.pressName);
+      if (x) m.set(r.id, x);
+    }
+    return m;
+  }, [reporters, beat.index]);
+  const filterFn = BEAT_FILTERS.find((f) => f.id === beatFilter)?.test;
+  const beatPass = (id: string) => {
+    const b = beatOf.get(id);
+    if ((beatOnly || filterFn) && !b) return false;
+    return !filterFn || filterFn(b!.t);
+  };
 
   const list = useMemo(() => {
     const query = q.trim().toLowerCase();
     return reporters
       .filter((r) => grade === "전체" || r.grade === grade)
+      .filter((r) => beatPass(r.id))
       .filter(
         (r) =>
           !query ||
@@ -59,12 +79,28 @@ export default function ReportersTab() {
           r.pressName.toLowerCase().includes(query) ||
           r.keywords.some(([k]) => k.toLowerCase().includes(query)) ||
           r.brands.some(([k]) => k.toLowerCase().includes(query)) ||
-          r.corners.some(([k]) => k.toLowerCase().includes(query))
+          r.corners.some(([k]) => k.toLowerCase().includes(query)) ||
+          (beatOf.get(r.id)?.e.beat ?? "").includes(query)
       )
       .sort((a, b) =>
         sort === "count" ? b.count - a.count : sort === "recent" ? (a.lastDate < b.lastDate ? 1 : -1) : b.score - a.score
       );
-  }, [reporters, grade, q, sort]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reporters, grade, q, sort, beatOf, beatOnly, beatFilter]);
+
+  // 랭킹 기록이 아직 없는 출입기자 (출입기자만 보기·담당 필터일 때 아래에 따로 표시)
+  const beatNoRank = useMemo(() => {
+    if (!beat.rows.length || (!beatOnly && !filterFn)) return [];
+    const used = new Set([...beatOf.values()].map((x) => x.e));
+    const query = q.trim();
+    return [...beat.index.values()]
+      .flat()
+      .filter((x) => !used.has(x.e) && (!filterFn || filterFn(x.t)))
+      .filter((x) => !query || x.e.name.includes(query) || x.e.press.includes(query) || x.e.beat.includes(query))
+      .map((x) => x.e);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [beat.rows, beat.index, beatOf, beatOnly, beatFilter, q]);
+  const beatCount = (id: string) => [...beat.index.values()].flat().filter((x) => BEAT_FILTERS.find((f) => f.id === id)!.test(x.t)).length;
 
   const gradeCount = (g: Reporter["grade"]) => reporters.filter((r) => r.grade === g).length;
   const open = reporters.find((r) => r.id === openId) ?? null;
@@ -72,11 +108,13 @@ export default function ReportersTab() {
 
   function exportList() {
     downloadCsv("A급기자_후보.csv", [
-      ["등급", "기자", "매체", "점수", "랭킹 기사", "Top3", "평균 순위", "최근 랭킹", "코너", "주력 키워드", "다룬 브랜드", "이랜드 기사(긍/부/중)", "최근 기사 URL"],
+      ["등급", "기자", "매체", "출입기자", "NEW 담당", "점수", "랭킹 기사", "Top3", "평균 순위", "최근 랭킹", "코너", "주력 키워드", "다룬 브랜드", "이랜드 기사(긍/부/중)", "최근 기사 URL"],
       ...list.map((r) => [
         r.grade,
         r.name,
         r.pressName,
+        beatOf.has(r.id) ? "출입" : "",
+        beatOf.get(r.id)?.e.beat ?? "",
         r.score,
         r.count,
         r.top3,
@@ -155,6 +193,29 @@ export default function ReportersTab() {
               {" "}기자 이메일은 공개 저장소에 쌓이지 않도록 저장하지 않습니다. 프로필의 &lsquo;최근 기사 원문&rsquo;에서 확인하세요.
             </Notice>
 
+            <BeatPanel beat={beat} matched={beatOf.size} />
+            {beat.rows.length > 0 && (
+              <div className="mb-4 flex flex-wrap items-center gap-1.5 text-xs">
+                <button
+                  onClick={() => setBeatOnly(!beatOnly)}
+                  className={`rounded-full px-3 py-1 font-medium ${beatOnly ? "bg-amber-500 text-white" : "bg-amber-50 text-amber-800 hover:bg-amber-100"}`}
+                >
+                  ★ 출입기자만 보기
+                </button>
+                <span className="mx-1 text-slate-300">|</span>
+                <span className="text-slate-500">NEW 담당</span>
+                {BEAT_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setBeatFilter(beatFilter === f.id ? null : f.id)}
+                    className={`rounded-full px-2.5 py-1 ${beatFilter === f.id ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+                  >
+                    {f.label} <span className="opacity-60">{beatCount(f.id)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {reporters.length === 0 ? (
               <p className="py-16 text-center text-sm text-slate-500">아직 기자명이 수집되지 않았습니다. 다음 자동 수집 후 다시 확인해 주세요.</p>
             ) : (
@@ -163,7 +224,7 @@ export default function ReportersTab() {
                 {grade !== "B" && grade !== "C" && !q && (
                   <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                     {reporters
-                      .filter((r) => r.grade === "A")
+                      .filter((r) => r.grade === "A" && beatPass(r.id))
                       .slice(0, 8)
                       .map((r, i) => (
                         <button
@@ -175,6 +236,7 @@ export default function ReportersTab() {
                             <span className="text-sm font-bold text-emerald-600">#{i + 1}</span>
                             <span className="text-base font-bold">{r.name}</span>
                             <span className="text-sm text-slate-500">{r.pressName}</span>
+                            {beatOf.has(r.id) && <BeatBadge b={beatOf.get(r.id)!.e} />}
                             <span className="ml-auto text-xs text-slate-400">{r.score}점</span>
                           </div>
                           <p className="mt-1 text-xs text-slate-500">
@@ -212,6 +274,7 @@ export default function ReportersTab() {
                           <td className="px-3 py-2.5"><GradeBadge grade={r.grade} /></td>
                           <td className="px-3 py-2.5">
                             <span className="font-semibold">{r.name}</span> <span className="text-slate-500">{r.pressName}</span>
+                            {beatOf.has(r.id) && <BeatBadge b={beatOf.get(r.id)!.e} />}
                             {subscriberLabel(r.pressName) && <span className="ml-1 text-[11px] text-emerald-700">구독 {subscriberLabel(r.pressName)}</span>}
                             {r.corners.length > 0 && <div className="truncate text-[11px] text-slate-400">{r.corners.slice(0, 2).map(([c]) => `[${c}]`).join(" ")}</div>}
                           </td>
@@ -237,6 +300,37 @@ export default function ReportersTab() {
                     </tbody>
                   </table>
                 </div>
+
+                {beatNoRank.length > 0 && (
+                  <div className="mt-6">
+                    <h3 className="mb-2 text-sm font-semibold text-slate-700">
+                      랭킹 기록이 아직 없는 출입기자 <span className="font-normal text-slate-500">{beatNoRank.length}명 · 패션 랭킹 기사에서 이름이 확인되지 않은 기자</span>
+                    </h3>
+                    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                      <table className="w-full min-w-[700px] text-sm">
+                        <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
+                          <tr>
+                            <th className="px-3 py-2">구분</th>
+                            <th className="px-3 py-2">매체 · 부서</th>
+                            <th className="px-3 py-2">기자</th>
+                            <th className="px-3 py-2">NEW 담당</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {beatNoRank.slice(0, 300).map((e, i) => (
+                            <tr key={i}>
+                              <td className="px-3 py-2 text-xs text-slate-500">{e.group}</td>
+                              <td className="px-3 py-2">{e.press.split("\n")[0]} <span className="text-xs text-slate-400">{e.dept}</span></td>
+                              <td className="px-3 py-2"><span className="font-medium">{e.name}</span> <span className="text-xs text-slate-500">{e.title}</span></td>
+                              <td className="px-3 py-2 text-xs text-slate-600">{e.beat}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {beatNoRank.length > 300 && <p className="mt-1 text-xs text-slate-400">앞의 300명만 표시합니다. 검색이나 NEW 담당 필터로 좁혀 보십시오.</p>}
+                  </div>
+                )}
               </>
             )}
           </>
@@ -267,6 +361,7 @@ export function ReporterDrawer({ reporter: r, onClose }: { reporter: Reporter; o
             <h2 className="text-lg font-bold">
               {r.name} <span className="text-base font-normal text-slate-500">{r.pressName}</span>
             </h2>
+            <DrawerBeat name={r.name} press={r.pressName} />
             <p className="text-xs text-slate-500">
               {r.score}점 · 랭킹 기사 {r.count}건(중복 제외) · Top3 {r.top3}건 · 기사별 최고 순위 평균 {r.avgRank.toFixed(1)}위 · 최근 90일 {r.recent90}건 · {r.weeks}개 주에 걸쳐 활동
             </p>
@@ -422,5 +517,122 @@ export function TabHeader({ title, desc, children }: { title: string; desc: stri
         {children}
       </div>
     </header>
+  );
+}
+
+/* ---------------- 출입기자 명단 ---------------- */
+export function BeatBadge({ b }: { b: BeatEntry }) {
+  return (
+    <span className="ml-1 inline-flex items-center gap-1 align-middle" title={`${b.press.split("\n")[0]} ${b.dept} · ${b.title} · NEW 담당 ${b.beat}`}>
+      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">★출입</span>
+      {b.beat && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">{b.beat}</span>}
+    </span>
+  );
+}
+
+function DrawerBeat({ name, press }: { name: string; press: string }) {
+  const { index } = useBeatList();
+  const b = matchBeat(index, name, press)?.e;
+  if (!b) return null;
+  return (
+    <p className="mt-1 text-xs text-amber-800">
+      ★ 출입기자 · {b.dept || "부서 미기재"} {b.title} · NEW 담당 <b>{b.beat || "미기재"}</b>
+    </p>
+  );
+}
+
+function BeatPanel({ beat, matched }: { beat: ReturnType<typeof useBeatList>; matched: number }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [showDiff, setShowDiff] = useState(false);
+  const connected = beat.rows.length > 0;
+  const age = daysSince(beat.fetchedAt);
+  const stale = connected && age >= BEAT_STALE_DAYS;
+  const soon = connected && !stale && age >= BEAT_STALE_DAYS - 7;
+  const d = beat.lastDiff;
+  const diffN = d ? d.added.length + d.removed.length + d.beatChanged.length : 0;
+  const when = (s: string) => (s ? new Date(s).toLocaleDateString("ko-KR", { year: "numeric", month: "numeric", day: "numeric" }) : "");
+  const onFile = async (f?: File) => {
+    if (!f) return;
+    setBusy(true);
+    setMsg("");
+    try {
+      const n = await beat.importFile(f);
+      setMsg(`${n.toLocaleString()}명을 반영했습니다.`);
+      setShowDiff(true);
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  const tone = !connected ? "border-amber-200 bg-amber-50/50" : stale ? "border-rose-300 bg-rose-50" : soon ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white";
+  return (
+    <div className={`mb-3 rounded-xl border px-4 py-3 text-sm ${tone}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-amber-900">★ 출입기자 명단</span>
+        {connected ? (
+          <span className="text-xs text-slate-600">
+            {beat.rows.length.toLocaleString()}명 · 패션 랭킹 기자 중 <b>{matched}명</b> 일치 · {when(beat.fetchedAt)} 반영
+            {beat.fileName ? ` (${beat.fileName})` : ""}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-500">공유판 엑셀을 올리면 랭킹 기자 중 출입기자와 NEW 담당을 표시합니다.</span>
+        )}
+        {stale && <span className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white">{age}일째 그대로 — 최신 엑셀로 바꿔 주십시오</span>}
+        {soon && <span className="rounded bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-white">최신화 {BEAT_STALE_DAYS - age}일 남음</span>}
+        <span className="ml-auto flex items-center gap-1.5">
+          {d && diffN > 0 && (
+            <button onClick={() => setShowDiff(!showDiff)} className="rounded-md bg-white px-2.5 py-1 text-xs text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50">
+              지난 명단 대비 변동 {diffN}건
+            </button>
+          )}
+          <label className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium ${connected ? "bg-white text-amber-800 ring-1 ring-amber-300 hover:bg-amber-50" : "bg-amber-600 text-white hover:bg-amber-700"}`}>
+            {busy ? "읽는 중…" : connected ? "최신 엑셀로 바꾸기" : "엑셀 올리기"}
+            <input type="file" accept=".xlsx,.xls,.csv" className="hidden" disabled={busy} onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+          {connected && (
+            <button
+              onClick={() => confirm("이 브라우저에 저장된 출입기자 명단을 지울까요?") && beat.disconnect()}
+              className="rounded-md px-2 py-1 text-xs text-slate-400 hover:text-slate-600"
+            >
+              지우기
+            </button>
+          )}
+        </span>
+      </div>
+      {msg && <p className="mt-1 text-xs text-slate-600">{msg}</p>}
+      {showDiff && d && (
+        <div className="mt-2 grid gap-2 border-t border-slate-100 pt-2 text-xs md:grid-cols-3">
+          <DiffList title="새로 추가된 출입기자" items={d.added} tone="text-emerald-700" />
+          <DiffList title="명단에서 빠진 기자" items={d.removed} tone="text-rose-700" />
+          <DiffList title="NEW 담당이 바뀐 기자" items={d.beatChanged} tone="text-sky-700" />
+        </div>
+      )}
+      {!connected && (
+        <p className="mt-2 text-[11px] text-slate-500">
+          공유판에서 파일 → 다운로드 → Microsoft Excel(.xlsx). 전체 탭이 든 파일을 그대로 올려도 &lsquo;NEW 담당&rsquo; 탭을 찾아 읽습니다.
+          명단은 <b>이 브라우저에만</b> 저장되고 공개 저장소·서버에 올라가지 않으며, 전화번호·이메일·비고 열은 읽자마자 버립니다.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function DiffList({ title, items, tone }: { title: string; items: string[]; tone: string }) {
+  return (
+    <div>
+      <div className="mb-0.5 font-semibold text-slate-600">
+        {title} <span className="font-normal text-slate-400">{items.length}</span>
+      </div>
+      {items.length ? (
+        <ul className={`max-h-32 space-y-0.5 overflow-y-auto ${tone}`}>
+          {items.map((x) => (
+            <li key={x}>{x}</li>
+          ))}
+        </ul>
+      ) : (
+        <span className="text-slate-400">없음</span>
+      )}
+    </div>
   );
 }

@@ -7,6 +7,8 @@ import ReportersTab from "@/components/ReportersTab";
 import TrendsTab from "@/components/TrendsTab";
 import GlobalTab from "@/components/GlobalTab";
 import MasterPlanTab from "@/components/MasterPlanTab";
+import { useLocalStore } from "@/lib/useFashionArchive";
+import { BEAT_KEY, BEAT_STALE_DAYS, daysSince, type BeatState } from "@/lib/beatList";
 
 const TABS = [
   { id: "ranking", label: "랭킹", desc: "오늘·날짜별·기간별 랭킹" },
@@ -20,6 +22,9 @@ type TabId = (typeof TABS)[number]["id"];
 
 export default function Home() {
   const [tab, setTab] = useState<TabId>("ranking");
+  // 출입기자 명단을 오래 안 바꿨으면 탭에 알림 점
+  const [beat] = useLocalStore<BeatState | null>(BEAT_KEY, null);
+  const beatStale = !!beat?.rows?.length && daysSince(beat.fetchedAt) >= BEAT_STALE_DAYS;
 
   // 주소 뒤 #planner 처럼 탭을 기억 (새로고침·공유해도 같은 탭)
   useEffect(() => {
@@ -54,6 +59,9 @@ export default function Home() {
                 }`}
               >
                 {t.label}
+                {t.id === "reporters" && beatStale && (
+                  <span title="출입기자 명단을 최신 엑셀로 바꿀 때가 됐습니다" className="ml-1.5 inline-block h-2 w-2 rounded-full bg-rose-500 align-middle" />
+                )}
               </button>
             ))}
           </div>
