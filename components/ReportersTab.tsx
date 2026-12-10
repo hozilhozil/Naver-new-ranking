@@ -5,7 +5,7 @@ import { reporterRanking, type Reporter } from "@/lib/insights";
 import { downloadCsv, useFashionArchive, useLocalStore } from "@/lib/useFashionArchive";
 import { subscriberLabel } from "@/lib/subscribers";
 import { TONE_LABEL } from "@/lib/sentiment";
-import { BEAT_FILTERS, BEAT_STALE_DAYS, daysSince, matchBeat, useBeatList, type BeatEntry, type BeatTags } from "@/lib/beatList";
+import { BEAT_FILTERS, BEAT_STALE_DAYS, daysSince, matchBeat, sameFamily, useBeatList, type BeatEntry, type BeatTags } from "@/lib/beatList";
 
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -194,6 +194,7 @@ export default function ReportersTab() {
             </Notice>
 
             <BeatPanel beat={beat} matched={beatOf.size} />
+            {beat.rows.length > 0 && reporters.length > 0 && <BeatInsights reporters={reporters} beat={beat} beatOf={beatOf} onOpen={setOpenId} />}
             {beat.rows.length > 0 && (
               <div className="mb-4 flex flex-wrap items-center gap-1.5 text-xs">
                 <button
@@ -632,6 +633,139 @@ function DiffList({ title, items, tone }: { title: string; items: string[]; tone
         </ul>
       ) : (
         <span className="text-slate-400">없음</span>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- 출입기자 × 랭킹 점검 (등록 후보 / 담당 재분류 / 매체 이동) ---------------- */
+const isFashionBeat = (t: BeatTags) => t.tags.includes("패션") || t.focus.includes("패션") || (t.tags.includes("전체") && !t.exclude.includes("패션"));
+
+function BeatInsights({
+  reporters,
+  beat,
+  beatOf,
+  onOpen,
+}: {
+  reporters: Reporter[];
+  beat: ReturnType<typeof useBeatList>;
+  beatOf: Map<string, { e: BeatEntry; t: BeatTags }>;
+  onOpen: (id: string) => void;
+}) {
+  const [view, setView] = useState<"add" | "beat" | "move" | null>(null);
+  const data = useMemo(() => {
+    // 이름이 명단에 있고 매체만 다른 랭킹 기자 — 그 명단 기자가 원래 매체에서도 랭킹에 잡히면 동명이인으로 보고 제외
+    const matchedEntries = new Set([...beatOf.values()].map((x) => x.e));
+    // 같은 계열 매체(조선일보→조선비즈 등)면 이동 가능성 높음, 그 외는 랭킹 3건 이상일 때만 '동명이인 가능'으로
+    const move = reporters
+      .filter((r) => !beatOf.has(r.id) && beat.index.has(r.name))
+      .map((r) => {
+        const cands = beat.index.get(r.name)!.filter((x) => !matchedEntries.has(x.e)).map((x) => x.e);
+        return { r, cands, family: cands.some((e) => sameFamily(r.pressName, e.press)) };
+      })
+      .filter((x) => x.cands.length > 0 && (x.family || x.r.count >= 3))
+      .sort((a, b) => Number(b.family) - Number(a.family) || (a.r.lastDate < b.r.lastDate ? 1 : -1));
+    const moveIds = new Set(move.map((x) => x.r.id));
+    const add = reporters.filter((r) => r.grade !== "C" && !beatOf.has(r.id) && !moveIds.has(r.id)).sort((a, b) => b.score - a.score);
+    const re = reporters
+      .filter((r) => beatOf.has(r.id) && !isFashionBeat(beatOf.get(r.id)!.t) && (r.count >= 3 || r.weeks >= 2))
+      .sort((a, b) => b.count - a.count);
+    return { add, re, move };
+  }, [reporters, beat.index, beatOf]);
+
+  const cards = [
+    { id: "add" as const, title: "출입 등록 후보", n: data.add.length, desc: "패션 랭킹 A·B급인데 출입기자 명단에 없는 기자", tone: "emerald" },
+    { id: "beat" as const, title: "담당 재분류 후보", n: data.re.length, desc: "NEW 담당에 패션이 없는데 패션 랭킹 기사를 꾸준히 쓰는 출입기자", tone: "sky" },
+    { id: "move" as const, title: "매체 이동 확인", n: data.move.length, desc: "명단과 이름은 같은데 다른 매체에서 랭킹 기사를 쓴 기자 (동명이인일 수 있음)", tone: "violet" },
+  ];
+  const th = "px-3 py-2";
+  const td = "px-3 py-2";
+  const row = (r: Reporter, extra: React.ReactNode, extra2?: React.ReactNode) => (
+    <tr key={r.id} onClick={() => onOpen(r.id)} className="cursor-pointer hover:bg-slate-50">
+      <td className={td}><GradeBadge grade={r.grade} /></td>
+      <td className={td}>
+        <span className="font-semibold">{r.name}</span> <span className="text-slate-500">{r.pressName}</span>
+      </td>
+      <td className={`${td} text-right tabular-nums`}>{r.count}</td>
+      <td className={`${td} tabular-nums text-slate-600`}>{r.lastDate.replaceAll("-", ".")}</td>
+      <td className={td}>{extra}</td>
+      {extra2 !== undefined && <td className={td}>{extra2}</td>}
+    </tr>
+  );
+
+  return (
+    <div className="mb-4">
+      <div className="grid gap-2 sm:grid-cols-3">
+        {cards.map((c) => (
+          <button
+            key={c.id}
+            onClick={() => setView(view === c.id ? null : c.id)}
+            className={`rounded-xl border bg-white px-4 py-3 text-left transition hover:shadow-sm ${view === c.id ? "border-slate-900 ring-1 ring-slate-900" : "border-slate-200"}`}
+          >
+            <div className="flex items-baseline gap-2">
+              <span className="text-sm font-semibold">{c.title}</span>
+              <span className={`text-lg font-bold ${c.tone === "emerald" ? "text-emerald-700" : c.tone === "sky" ? "text-sky-700" : "text-violet-700"}`}>{c.n}</span>
+              <span className="ml-auto text-[11px] text-slate-400">{view === c.id ? "닫기" : "보기"}</span>
+            </div>
+            <p className="mt-0.5 text-[11px] leading-snug text-slate-500">{c.desc}</p>
+          </button>
+        ))}
+      </div>
+
+      {view && (
+        <div className="mt-2 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full min-w-[760px] text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
+              <tr>
+                <th className={th}>등급</th>
+                <th className={th}>기자 · 랭킹 매체</th>
+                <th className={`${th} text-right`}>랭킹 기사</th>
+                <th className={th}>최근 랭킹</th>
+                {view === "add" && <th className={th}>주력 키워드</th>}
+                {view === "beat" && (
+                  <>
+                    <th className={th}>현재 NEW 담당</th>
+                    <th className={th}>쓴 패션 키워드</th>
+                  </>
+                )}
+                {view === "move" && <th className={th}>명단상 매체 · 부서</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {view === "add" && data.add.slice(0, 50).map((r) => row(r, <Chips items={r.keywords.slice(0, 3)} />))}
+              {view === "beat" &&
+                data.re.slice(0, 50).map((r) => {
+                  const b = beatOf.get(r.id)!.e;
+                  return row(r, <span className="text-xs">{b.beat || "미기재"} <span className="text-slate-400">· {b.dept}</span></span>, <Chips items={r.keywords.slice(0, 3)} />);
+                })}
+              {view === "move" &&
+                data.move.slice(0, 50).map(({ r, cands, family }) =>
+                  row(
+                    r,
+                    <span className="text-xs">
+                      <span className={`mr-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${family ? "bg-violet-100 text-violet-800" : "bg-slate-100 text-slate-500"}`}>
+                        {family ? "같은 계열 · 가능성 높음" : "동명이인 가능"}
+                      </span>
+                      {cands.map((e, i) => (
+                        <span key={i} className="mr-2">
+                          {e.press.split("\n")[0]} <span className="text-slate-400">{e.dept} {e.title}</span>
+                        </span>
+                      ))}
+                    </span>
+                  )
+                )}
+            </tbody>
+          </table>
+          {((view === "add" && data.add.length > 50) || (view === "beat" && data.re.length > 50) || (view === "move" && data.move.length > 50)) && (
+            <p className="px-3 py-2 text-xs text-slate-400">앞의 50명만 표시합니다.</p>
+          )}
+          <p className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-500">
+            {view === "add" && "점수순입니다. 명단에 넣을지 판단해 공유판에 추가한 뒤 최신 엑셀을 다시 올리면 여기서 빠집니다."}
+            {view === "beat" && "패션 랭킹 기사 3건 이상 또는 2주 이상 쓴 기자만 모았습니다. 공유판의 NEW 담당에 '패션'을 더할지 검토하십시오."}
+            {view === "move" &&
+              "같은 계열 매체(조선일보→조선비즈 등)는 이동·겸직 가능성이 높아 위에 둡니다. 그 외는 랭킹 기사 3건 이상만 '동명이인 가능'으로 표시하며, 명단의 같은 이름 기자가 원래 매체에서도 랭킹에 잡히면 동명이인으로 보고 뺐습니다. 기자를 눌러 기사 원문의 바이라인으로 확인하십시오."}
+          </p>
+        </div>
       )}
     </div>
   );

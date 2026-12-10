@@ -85,13 +85,29 @@ export function splitName(raw: string): [string, string] | null {
 }
 
 // 시트와 네이버의 매체 표기가 다른 경우
-const PRESS_ALIAS: Record<string, string> = { 한경: "한국경제", 매경: "매일경제", 머니투데이방송: "mtn", zdnetkorea: "지디넷코리아" };
+const PRESS_ALIAS: Record<string, string> = { 한경: "한국경제", 매경: "매일경제", 동아: "동아일보", 머니투데이방송: "mtn", zdnetkorea: "지디넷코리아" };
 const normPress = (s: string) => {
   const x = s.toLowerCase().replace(/\s|\(주\)|㈜/g, "").replace(/(신문|닷컴)$/, "");
   return PRESS_ALIAS[x] ?? x;
 };
 /** '머니S\n동행미디어시대', '아주일보(아주경제/아주데일리)' 같은 칸을 여러 이름으로 */
 const pressAliases = (p: string) => [...new Set(p.split(/[\n()/]+/).map((x) => x.trim()).filter(Boolean).map(normPress))];
+
+// 같은 계열 매체 (계열사 간 이동·겸직이 흔해 '이동 가능성 높음'으로 봄)
+const FAMILY = [
+  ["한국경제", "한경"], ["매일경제", "매경"], ["중앙", "이코노미스트", "월간중앙", "코리아중앙데일리"], ["머니투데이", "머니s", "mtn"],
+  ["조선", "tv조선", "디지틀조선"], ["동아", "채널a", "어린이동아"], ["연합"], ["이데일리"], ["서울경제"], ["헤럴드", "코리아헤럴드"],
+  ["아시아경제"], ["파이낸셜"], ["경향", "레이디경향", "주간경향"], ["한국일보", "주간한국", "코리아타임스"], ["sbs"], ["mbc"], ["kbs"], ["mbn"], ["뉴스토마토", "ib토마토"],
+];
+export function pressFamily(p: string): number | null {
+  const x = normPress(p);
+  const i = FAMILY.findIndex((f) => f.some((k) => x.startsWith(k)));
+  return i < 0 ? null : i;
+}
+export const sameFamily = (a: string, bPress: string) => {
+  const f = pressFamily(a);
+  return f != null && pressAliases(bPress).some((x) => pressFamily(x) === f);
+};
 
 export type BeatIndex = Map<string, { e: BeatEntry; presses: string[]; t: BeatTags }[]>;
 export function indexBeat(rows: BeatEntry[]): BeatIndex {
