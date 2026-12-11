@@ -85,7 +85,7 @@ export function splitName(raw: string): [string, string] | null {
 }
 
 // 시트와 네이버의 매체 표기가 다른 경우
-const PRESS_ALIAS: Record<string, string> = { 한경: "한국경제", 매경: "매일경제", 동아: "동아일보", 머니투데이방송: "mtn", zdnetkorea: "지디넷코리아" };
+const PRESS_ALIAS: Record<string, string> = { 한경: "한국경제", 매경: "매일경제", 동아: "동아일보", cbs: "노컷뉴스", mbn뉴스: "mbn", 머니투데이방송: "mtn", zdnetkorea: "지디넷코리아" };
 const normPress = (s: string) => {
   const x = s.toLowerCase().replace(/\s|\(주\)|㈜/g, "").replace(/(신문|닷컴)$/, "");
   return PRESS_ALIAS[x] ?? x;
@@ -108,6 +108,22 @@ export const sameFamily = (a: string, bPress: string) => {
   const f = pressFamily(a);
   return f != null && pressAliases(bPress).some((x) => pressFamily(x) === f);
 };
+
+/* ---------- 네이버 CP(콘텐츠 제휴) 여부 ---------- */
+/** 네이버 언론사별 랭킹에 잡히는 언론사 = CP. { code: name } → 정규화 이름 → code */
+export function buildCpIndex(presses: Record<string, string>) {
+  const m = new Map<string, string>();
+  for (const [code, name] of Object.entries(presses)) for (const a of pressAliases(name)) m.set(a, code);
+  return m;
+}
+/** 공유판 매체명 칸('머니S\n동행미디어시대' 등) 중 하나라도 CP면 그 코드 */
+export function cpCodeOf(cp: Map<string, string>, pressCell: string): string | null {
+  for (const a of pressAliases(pressCell)) {
+    const c = cp.get(a);
+    if (c) return c;
+  }
+  return null;
+}
 
 export type BeatIndex = Map<string, { e: BeatEntry; presses: string[]; t: BeatTags }[]>;
 export function indexBeat(rows: BeatEntry[]): BeatIndex {

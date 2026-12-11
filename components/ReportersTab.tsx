@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { reporterRanking, type Reporter } from "@/lib/insights";
 import { downloadCsv, useFashionArchive, useLocalStore } from "@/lib/useFashionArchive";
 import { subscriberLabel } from "@/lib/subscribers";
 import { TONE_LABEL } from "@/lib/sentiment";
-import { BEAT_FILTERS, BEAT_STALE_DAYS, daysSince, matchBeat, sameFamily, useBeatList, type BeatEntry, type BeatTags } from "@/lib/beatList";
+import { CATEGORIES, CATEGORY_LABEL, CATEGORY_STYLE, categoryFromGroup, categoryOf, type Category } from "@/lib/pressCategories";
+import { BEAT_FILTERS, BEAT_STALE_DAYS, buildCpIndex, cpCodeOf, daysSince, matchBeat, sameFamily, useBeatList, type BeatEntry, type BeatTags } from "@/lib/beatList";
 
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -51,6 +52,15 @@ export default function ReportersTab() {
   const beat = useBeatList();
   const [beatOnly, setBeatOnly] = useState(false);
   const [beatFilter, setBeatFilter] = useState<string | null>(null);
+  // 매체 유형(종합지·경제지·방송…)과 네이버 CP 여부
+  const [cat, setCat] = useState<Category | null>(null);
+  const [cpOnly, setCpOnly] = useState(false);
+  const presses = usePressList();
+  const cpIdx = useMemo(() => buildCpIndex(presses), [presses]);
+  const entryType = (e: BeatEntry) => {
+    const code = cpCodeOf(cpIdx, e.press);
+    return { code, cat: code ? categoryOf(code) : categoryFromGroup(e.group) };
+  };
   // 랭킹 기자 ↔ 출입기자 명단 (이름·매체가 모두 같을 때만)
   const beatOf = useMemo(() => {
     const m = new Map<string, { e: BeatEntry; t: BeatTags }>();
@@ -72,6 +82,7 @@ export default function ReportersTab() {
     return reporters
       .filter((r) => grade === "전체" || r.grade === grade)
       .filter((r) => beatPass(r.id))
+      .filter((r) => !cat || categoryOf(r.pressCode) === cat)
       .filter(
         (r) =>
           !query ||
@@ -86,7 +97,7 @@ export default function ReportersTab() {
         sort === "count" ? b.count - a.count : sort === "recent" ? (a.lastDate < b.lastDate ? 1 : -1) : b.score - a.score
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reporters, grade, q, sort, beatOf, beatOnly, beatFilter]);
+  }, [reporters, grade, q, sort, beatOf, beatOnly, beatFilter, cat]);
 
   // 랭킹 기록이 아직 없는 출입기자 (출입기자만 보기·담당 필터일 때 아래에 따로 표시)
   const beatNoRank = useMemo(() => {
@@ -96,10 +107,14 @@ export default function ReportersTab() {
     return [...beat.index.values()]
       .flat()
       .filter((x) => !used.has(x.e) && (!filterFn || filterFn(x.t)))
+      .filter((x) => {
+        const t = entryType(x.e);
+        return (!cat || t.cat === cat) && (!cpOnly || !!t.code);
+      })
       .filter((x) => !query || x.e.name.includes(query) || x.e.press.includes(query) || x.e.beat.includes(query))
       .map((x) => x.e);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [beat.rows, beat.index, beatOf, beatOnly, beatFilter, q]);
+  }, [beat.rows, beat.index, beatOf, beatOnly, beatFilter, q, cat, cpOnly, cpIdx]);
   const beatCount = (id: string) => [...beat.index.values()].flat().filter((x) => BEAT_FILTERS.find((f) => f.id === id)!.test(x.t)).length;
 
   const gradeCount = (g: Reporter["grade"]) => reporters.filter((r) => r.grade === g).length;
@@ -108,11 +123,13 @@ export default function ReportersTab() {
 
   function exportList() {
     downloadCsv("A급기자_후보.csv", [
-      ["등급", "기자", "매체", "출입기자", "NEW 담당", "점수", "랭킹 기사", "Top3", "평균 순위", "최근 랭킹", "코너", "주력 키워드", "다룬 브랜드", "이랜드 기사(긍/부/중)", "최근 기사 URL"],
+      ["등급", "기자", "매체", "매체 유형", "네이버 CP", "출입기자", "NEW 담당", "점수", "랭킹 기사", "Top3", "평균 순위", "최근 랭킹", "코너", "주력 키워드", "다룬 브랜드", "이랜드 기사(긍/부/중)", "최근 기사 URL"],
       ...list.map((r) => [
         r.grade,
         r.name,
         r.pressName,
+        CATEGORY_LABEL[categoryOf(r.pressCode)],
+        "CP",
         beatOf.has(r.id) ? "출입" : "",
         beatOf.get(r.id)?.e.beat ?? "",
         r.score,
@@ -193,7 +210,21 @@ export default function ReportersTab() {
               {" "}기자 이메일은 공개 저장소에 쌓이지 않도록 저장하지 않습니다. 프로필의 &lsquo;최근 기사 원문&rsquo;에서 확인하세요.
             </Notice>
 
-            <BeatPanel beat={beat} matched={beatOf.size} />
+            <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-slate-500">매체 유형</span>
+              {CATEGORIES.filter((c) => reporters.some((r) => categoryOf(r.pressCode) === c)).map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setCat(cat === c ? null : c)}
+                  className={`rounded-full px-2.5 py-1 ${cat === c ? "bg-slate-900 text-white" : `${CATEGORY_STYLE[c]} hover:opacity-80`}`}
+                >
+                  {CATEGORY_LABEL[c]} <span className="opacity-60">{reporters.filter((r) => categoryOf(r.pressCode) === c).length}</span>
+                </button>
+              ))}
+              <span className="ml-1 text-[11px] text-slate-400">랭킹은 네이버 CP(콘텐츠 제휴) 언론사 기사만 집계되므로, 아래 랭킹 기자는 모두 CP사 소속입니다.</span>
+            </div>
+
+            <BeatPanel beat={beat} matched={beatOf.size} cpCount={beat.rows.filter((e) => cpCodeOf(cpIdx, e.press)).length} />
             {beat.rows.length > 0 && reporters.length > 0 && <BeatInsights reporters={reporters} beat={beat} beatOf={beatOf} onOpen={setOpenId} />}
             {beat.rows.length > 0 && (
               <div className="mb-4 flex flex-wrap items-center gap-1.5 text-xs">
@@ -237,6 +268,7 @@ export default function ReportersTab() {
                             <span className="text-sm font-bold text-emerald-600">#{i + 1}</span>
                             <span className="text-base font-bold">{r.name}</span>
                             <span className="text-sm text-slate-500">{r.pressName}</span>
+                            <PressType code={r.pressCode} />
                             {beatOf.has(r.id) && <BeatBadge b={beatOf.get(r.id)!.e} />}
                             <span className="ml-auto text-xs text-slate-400">{r.score}점</span>
                           </div>
@@ -275,6 +307,7 @@ export default function ReportersTab() {
                           <td className="px-3 py-2.5"><GradeBadge grade={r.grade} /></td>
                           <td className="px-3 py-2.5">
                             <span className="font-semibold">{r.name}</span> <span className="text-slate-500">{r.pressName}</span>
+                            <PressType code={r.pressCode} />
                             {beatOf.has(r.id) && <BeatBadge b={beatOf.get(r.id)!.e} />}
                             {subscriberLabel(r.pressName) && <span className="ml-1 text-[11px] text-emerald-700">구독 {subscriberLabel(r.pressName)}</span>}
                             {r.corners.length > 0 && <div className="truncate text-[11px] text-slate-400">{r.corners.slice(0, 2).map(([c]) => `[${c}]`).join(" ")}</div>}
@@ -304,6 +337,12 @@ export default function ReportersTab() {
 
                 {beatNoRank.length > 0 && (
                   <div className="mt-6">
+                    <div className="mb-1 flex items-center gap-2">
+                      <label className="flex items-center gap-1 text-xs text-slate-600">
+                        <input type="checkbox" checked={cpOnly} onChange={(e) => setCpOnly(e.target.checked)} /> 네이버 CP사만
+                      </label>
+                      <span className="text-[11px] text-slate-400">CP가 아닌 매체 기사는 네이버 랭킹에 잡히지 않아, 이 표에 남는 것이 정상입니다.</span>
+                    </div>
                     <h3 className="mb-2 text-sm font-semibold text-slate-700">
                       랭킹 기록이 아직 없는 출입기자 <span className="font-normal text-slate-500">{beatNoRank.length}명 · 패션 랭킹 기사에서 이름이 확인되지 않은 기자</span>
                     </h3>
@@ -311,21 +350,26 @@ export default function ReportersTab() {
                       <table className="w-full min-w-[700px] text-sm">
                         <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
                           <tr>
-                            <th className="px-3 py-2">구분</th>
+                            <th className="px-3 py-2">매체 유형</th>
+                            <th className="px-3 py-2">네이버</th>
                             <th className="px-3 py-2">매체 · 부서</th>
                             <th className="px-3 py-2">기자</th>
                             <th className="px-3 py-2">NEW 담당</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {beatNoRank.slice(0, 300).map((e, i) => (
+                          {beatNoRank.slice(0, 300).map((e, i) => {
+                            const t = entryType(e);
+                            return (
                             <tr key={i}>
-                              <td className="px-3 py-2 text-xs text-slate-500">{e.group}</td>
+                              <td className="px-3 py-2"><CatBadge c={t.cat} title={e.group ? `공유판 구분: ${e.group}` : undefined} /></td>
+                              <td className="px-3 py-2"><CpBadge cp={!!t.code} /></td>
                               <td className="px-3 py-2">{e.press.split("\n")[0]} <span className="text-xs text-slate-400">{e.dept}</span></td>
                               <td className="px-3 py-2"><span className="font-medium">{e.name}</span> <span className="text-xs text-slate-500">{e.title}</span></td>
                               <td className="px-3 py-2 text-xs text-slate-600">{e.beat}</td>
                             </tr>
-                          ))}
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -362,6 +406,9 @@ export function ReporterDrawer({ reporter: r, onClose }: { reporter: Reporter; o
             <h2 className="text-lg font-bold">
               {r.name} <span className="text-base font-normal text-slate-500">{r.pressName}</span>
             </h2>
+            <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
+              <CatBadge c={categoryOf(r.pressCode)} /> <CpBadge cp />
+            </p>
             <DrawerBeat name={r.name} press={r.pressName} />
             <p className="text-xs text-slate-500">
               {r.score}점 · 랭킹 기사 {r.count}건(중복 제외) · Top3 {r.top3}건 · 기사별 최고 순위 평균 {r.avgRank.toFixed(1)}위 · 최근 90일 {r.recent90}건 · {r.weeks}개 주에 걸쳐 활동
@@ -542,7 +589,7 @@ function DrawerBeat({ name, press }: { name: string; press: string }) {
   );
 }
 
-function BeatPanel({ beat, matched }: { beat: ReturnType<typeof useBeatList>; matched: number }) {
+function BeatPanel({ beat, matched, cpCount }: { beat: ReturnType<typeof useBeatList>; matched: number; cpCount: number }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [showDiff, setShowDiff] = useState(false);
@@ -573,7 +620,7 @@ function BeatPanel({ beat, matched }: { beat: ReturnType<typeof useBeatList>; ma
         <span className="font-semibold text-amber-900">★ 출입기자 명단</span>
         {connected ? (
           <span className="text-xs text-slate-600">
-            {beat.rows.length.toLocaleString()}명 · 패션 랭킹 기자 중 <b>{matched}명</b> 일치 · {when(beat.fetchedAt)} 반영
+            {beat.rows.length.toLocaleString()}명 (네이버 CP사 {cpCount.toLocaleString()}명) · 패션 랭킹 기자 중 <b>{matched}명</b> 일치 · {when(beat.fetchedAt)} 반영
             {beat.fileName ? ` (${beat.fileName})` : ""}
           </span>
         ) : (
@@ -685,6 +732,7 @@ function BeatInsights({
       <td className={td}><GradeBadge grade={r.grade} /></td>
       <td className={td}>
         <span className="font-semibold">{r.name}</span> <span className="text-slate-500">{r.pressName}</span>
+        <PressType code={r.pressCode} />
       </td>
       <td className={`${td} text-right tabular-nums`}>{r.count}</td>
       <td className={`${td} tabular-nums text-slate-600`}>{r.lastDate.replaceAll("-", ".")}</td>
@@ -769,4 +817,43 @@ function BeatInsights({
       )}
     </div>
   );
+}
+
+/* ---------------- 매체 유형·CP 배지 ---------------- */
+function CatBadge({ c, title }: { c: Category; title?: string }) {
+  return (
+    <span title={title} className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-medium ${CATEGORY_STYLE[c]}`}>
+      {CATEGORY_LABEL[c]}
+    </span>
+  );
+}
+function CpBadge({ cp }: { cp: boolean }) {
+  return cp ? (
+    <span title="네이버 뉴스 콘텐츠 제휴(CP) 언론사 — 기사가 네이버 안에서 열리고 랭킹에 잡힙니다" className="inline-block rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+      CP
+    </span>
+  ) : (
+    <span title="네이버 콘텐츠 제휴(CP)가 아닌 매체 — 검색 제휴 등으로, 네이버 언론사별 랭킹에는 잡히지 않습니다" className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
+      비CP
+    </span>
+  );
+}
+function PressType({ code }: { code: string }) {
+  return (
+    <span className="ml-1 align-middle">
+      <CatBadge c={categoryOf(code)} />
+    </span>
+  );
+}
+
+/** 네이버 CP 언론사 목록 (랭킹 수집 대상 언론사) */
+function usePressList() {
+  const [p, setP] = useState<Record<string, string>>({});
+  useEffect(() => {
+    fetch("/api/archive/presses")
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((d: Record<string, string>) => !("error" in d) && setP(d))
+      .catch(() => {});
+  }, []);
+  return p;
 }
