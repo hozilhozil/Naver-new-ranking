@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { monthsBetween, readPresses, readTopicMonth } from "@/lib/archive";
+import { dataVersion, monthsBetween, readPresses, readTopicMonth } from "@/lib/archive";
 import { articleUrl, type TopicItem } from "@/lib/archiveFormat";
 import { TOPICS } from "@/lib/topics";
 
@@ -26,7 +26,8 @@ export async function GET(req: NextRequest) {
     if (months.length > 48) {
       return NextResponse.json({ error: "잘못된 요청", message: "기간은 최대 4년까지 조회할 수 있습니다." }, { status: 400 });
     }
-    const [presses, ...monthRows] = await Promise.all([readPresses(), ...months.map((m) => readTopicMonth(topic, m))]);
+    const v = await dataVersion();
+    const [presses, ...monthRows] = await Promise.all([readPresses(), ...months.map((m) => readTopicMonth(topic, m, v))]);
 
     const items: TopicItem[] = monthRows
       .flat()
@@ -43,7 +44,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(
       { topic, from, to, count: items.length, items },
-      { headers: { "Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400" } }
+      { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=3600" } }
     );
   } catch (err) {
     return NextResponse.json({ error: "아카이브 조회 실패", message: (err as Error).message }, { status: 502 });

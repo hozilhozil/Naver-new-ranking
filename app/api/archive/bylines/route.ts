@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { monthsBetween, readBylineMonth } from "@/lib/archive";
+import { dataVersion, monthsBetween, readBylineMonth } from "@/lib/archive";
 import type { BylineFile } from "@/lib/archiveFormat";
 
 export const dynamic = "force-dynamic";
@@ -14,10 +14,11 @@ export async function GET(req: NextRequest) {
   }
   try {
     const months = monthsBetween(from, to).slice(-48);
-    const files = await Promise.all(months.map((m) => readBylineMonth(m)));
+    const v = await dataVersion();
+    const files = await Promise.all(months.map((m) => readBylineMonth(m, v)));
     const merged: BylineFile = Object.assign({}, ...files);
     return NextResponse.json(merged, {
-      headers: { "Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400" },
+      headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=3600" },
     });
   } catch (err) {
     return NextResponse.json({ error: "아카이브 조회 실패", message: (err as Error).message }, { status: 502 });
