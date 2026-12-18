@@ -7,6 +7,7 @@ import ReportersTab from "@/components/ReportersTab";
 import TrendsTab from "@/components/TrendsTab";
 import GlobalTab from "@/components/GlobalTab";
 import MasterPlanTab from "@/components/MasterPlanTab";
+import PitchTab from "@/components/PitchTab";
 import { useLocalStore } from "@/lib/useFashionArchive";
 import { BEAT_KEY, BEAT_STALE_DAYS, daysSince, type BeatState } from "@/lib/beatList";
 
@@ -17,6 +18,7 @@ const TABS = [
   { id: "planner", label: "2027 주차 플래너", desc: "시즌 키워드·배포 시점·계획" },
   { id: "reporters", label: "A급 기자 찾기", desc: "기자 점수·프로필·연락 기록" },
   { id: "master", label: "2027 월별 마스터플랜", desc: "월별 브랜드 × 주제 × 소재 × 기자, 엑셀 내려받기" },
+  { id: "pitch", label: "기획 자료 준비", desc: "브랜드·헤드라인 → 근거 수집·AI 기획자료·추천 기자·워드 저장" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -75,6 +77,7 @@ export default function Home() {
       {tab === "planner" && <PlannerTab />}
       {tab === "reporters" && <ReportersTab />}
       {tab === "master" && <MasterPlanTab />}
+      {tab === "pitch" && <PitchTab />}
     </div>
   );
 }
