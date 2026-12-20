@@ -10,6 +10,7 @@ import type { TrendWeek } from "@/lib/trendPhrases";
 import type { GlobalDay } from "@/lib/globalFormat";
 import { buildEvidence, DOC_SECTIONS, recommendReporters, topicKeywords, type Evidence, type PitchDoc, type PitchInput } from "@/lib/pitch";
 import { downloadPitchDocx } from "@/lib/pitchDocx";
+import { OUTCOME_PREFILL } from "./OutcomesTab";
 
 const KEY_STORE = "naver-ranking:pitch-key";
 const DRAFT_STORE = "naver-ranking:pitch-draft";
@@ -55,6 +56,22 @@ export default function PitchTab() {
   const [err, setErr] = useState("");
   const [askPass, setAskPass] = useState(false);
   const [includeReporters, setIncludeReporters] = useState(false);
+  const [reviewed, setReviewed] = useState(false);
+  useEffect(() => setReviewed(false), [draft.at]); // 새로 작성하면 검수를 다시 받음
+  function toOutcome() {
+    localStorage.setItem(
+      OUTCOME_PREFILL,
+      JSON.stringify({
+        brand: inp.brand,
+        headline: doc?.headline || inp.headline,
+        method: "툴 활용",
+        tools: ["기획 자료 AI", "트렌드 리포트", "랭킹 분석", ...(recs.length ? ["기자 추천"] : [])],
+        reviewed,
+      })
+    );
+    location.hash = "outcomes";
+    location.reload();
+  }
 
   async function call(body: object) {
     const res = await fetch("/api/pitch", { method: "POST", headers: { "content-type": "application/json", "x-pitch-key": pass }, body: JSON.stringify(body) });
@@ -197,14 +214,22 @@ export default function PitchTab() {
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-semibold">기획자료 초안</h2>
             <span className="text-xs text-slate-400">{draft.at && new Date(draft.at).toLocaleString("ko-KR")} 작성 · 칸을 눌러 직접 고칠 수 있습니다(무료)</span>
-            <label className="ml-auto flex items-center gap-1 text-xs text-slate-600">
+            <label className={`ml-auto flex items-center gap-1 rounded px-2 py-1 text-xs ${reviewed ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
+              <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} /> 수치·사실·표현을 사람이 검수함
+            </label>
+            <label className="flex items-center gap-1 text-xs text-slate-600">
               <input type="checkbox" checked={includeReporters} onChange={(e) => setIncludeReporters(e.target.checked)} /> 추천 기자 표 포함(내부용)
             </label>
             <button
               onClick={() => downloadPitchDocx({ input: inp, doc, evidence, reporters: recs, includeReporters })}
-              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
+              disabled={!reviewed}
+              title={reviewed ? "" : "검수 체크 후 저장할 수 있습니다"}
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-40"
             >
               워드로 저장
+            </button>
+            <button onClick={toOutcome} className="rounded-lg bg-white px-3 py-1.5 text-sm ring-1 ring-slate-300 hover:bg-slate-50">
+              성과 기록에 추가
             </button>
           </div>
           <input value={doc.headline} onChange={(e) => setDoc({ headline: e.target.value })} className="w-full border-b border-slate-200 pb-1 text-xl font-bold outline-none" />
