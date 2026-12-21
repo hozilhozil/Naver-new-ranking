@@ -20,7 +20,8 @@ const BYLINE_TRIED = "debug/byline-tried.json";
 const JOURNALISTS = "journalists.json";
 import { TOPICS, matchTopic } from "../lib/topics";
 import { isoWeek, weekMonday } from "../lib/insights";
-import { summarizeWeek, trendPath, weekKey, type TrendSample } from "../lib/trendPhrases";
+import { setNounizer, summarizeWeek, trendPath, weekKey, type TrendSample } from "../lib/trendPhrases";
+import { loadNounizer } from "./kiwiNouns";
 import {
   bylinePath,
   type BylineFile,
@@ -77,7 +78,15 @@ async function updateTopicsForDay(day: DailyFile) {
 
 /* ---------- 전체 분야 주차별 트렌드 ---------- */
 // 한 주(월~일)의 모든 언론사 랭킹 기사를 모아 이슈 문구를 세어 data/trends/YYYY-Www.json에 저장
+let nounsReady: Promise<void> | null = null;
+/** 트렌드 문구를 명사로만 만들도록 형태소 분석기를 한 번 연결 (실패하면 예전 방식으로 계속) */
+const ensureNouns = () =>
+  (nounsReady ??= loadNounizer()
+    .then((fn) => setNounizer(fn))
+    .catch((e) => console.warn(`::warning::형태소 분석기를 못 불러와 예전 방식으로 트렌드를 만듭니다 — ${(e as Error).message}`)));
+
 async function buildTrendWeek(year: number, week: number) {
+  await ensureNouns();
   const from = weekMonday(year, week);
   const to = addDays(from, 6);
   const arts: TrendSample[] = [];

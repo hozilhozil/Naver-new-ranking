@@ -29,7 +29,7 @@ const WEAK = new Set([
   "아침", "새벽", "한국인", "외국인", "중국인", "일본", "미국", "중국", "결과", "상황", "가능", "필요", "변화", "방법", "이름",
   "확인", "요구", "거부", "반대", "지원", "제공", "운영", "진행", "예정", "계획", "기대", "목표", "의미", "효과", "영향", "수준",
   "돌아온", "평균", "청년", "제쳤다", "교체", "제친", "넘어", "넘은", "만든", "나왔다", "뜻밖", "공식", "하면", "간다", "줄줄", "자리",
-  "VS", "vs", "THE", "AND", "OF", "IN", "TO",
+  "VS", "vs", "THE", "AND", "OF", "IN", "TO", "대신", "본사", "주문", "소문", "글로벌",
 ]);
 
 /** 분야 표시 (패션 기사와 엮을 때 참고) */
@@ -56,6 +56,15 @@ export function fieldOf(phrase: string): Field {
 }
 
 /** 제목 → { 문구 목록, 흐름 단어 목록 } */
+/**
+ * 명사 추출기 (수집 스크립트가 형태소 분석기 Kiwi를 연결). 연결돼 있으면 어절마다 명사만 남기고,
+ * '갔다·우르르·쏟아진' 같은 동사·부사·관형어는 문구에서 뺍니다. 없으면 예전 방식(조사 떼기)으로 돌아갑니다.
+ */
+let nounOf: ((eojeol: string) => string | null) | null = null;
+export const setNounizer = (fn: typeof nounOf) => {
+  nounOf = fn;
+};
+
 export function phrasesOf(title: string): { phrases: string[]; signals: string[] } {
   const cleaned = title
     .replace(/\[[^\]]*\]|【[^】]*】|<[^>]*>/g, " | ")
@@ -76,7 +85,8 @@ export function phrasesOf(title: string): { phrases: string[]; signals: string[]
       seq.push(null);
       continue;
     }
-    const t = normalize(raw);
+    let t = nounOf ? nounOf(raw) : normalize(raw);
+    if (t && nounOf && normalize(t) === null) t = null; // 형식어·불용어(단독·기자·오늘 등)는 명사여도 뺌
     seq.push(t && !WEAK.has(t) && !/^\d/.test(t) ? t : null);
   }
   const out = new Set<string>();
