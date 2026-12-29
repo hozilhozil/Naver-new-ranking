@@ -2,7 +2,7 @@
 
 export const STAGES = ["기획", "피칭", "수락", "게재", "보류·거절"] as const;
 export type Stage = (typeof STAGES)[number];
-export const PLACEMENTS = ["미정", "대문(포털 메인)", "면탑(지면 1면·섹션 톱)", "일반 게재", "온라인만"] as const;
+export const PLACEMENTS = ["미정", "대문(포털 메인)", "면탑(지면 1면·섹션 톱)", "일반 게재", "온라인만"] as const; // 예전 기록 호환용 — 새 기록은 daemun·myeontap 체크
 export type Placement = (typeof PLACEMENTS)[number];
 export const TOOLS = ["트렌드 리포트", "랭킹 분석", "글로벌 이슈 갭", "헤드라인 스튜디오", "기획 자료 AI", "기자 추천", "마스터플랜"] as const;
 export type ToolUsed = (typeof TOOLS)[number];
@@ -27,10 +27,24 @@ export type Outcome = {
   publishedTitle: string;
   placement: Placement;
   naverRank: number | null; // 네이버 언론사별 많이 본 뉴스 최고 순위 (자동 확인)
+  daemun: boolean; // 대문(포털 메인) 노출
+  myeontap: boolean; // 면탑(지면 1면·섹션 톱)
+  stats: StatSnap[]; // 게재 기사 반응 추적 (댓글·공감·랭킹) — 시간순
   minutes: number | null; // 이번에 걸린 시간(분): 기획~기획자료 완성
   baselineMinutes: number | null; // 같은 일을 기존 방식으로 하면 걸리는 시간(분)
   memo: string;
 };
+
+export type StatSnap = { at: string; comments: number | null; reactions: number | null; like: number | null; rank: number | null };
+
+/** 예전 기록(placement 문자열)을 대문·면탑 체크로 맞춤 */
+export const normalizeOutcome = (o: Outcome): Outcome => ({
+  ...o,
+  daemun: o.daemun ?? /대문/.test(o.placement ?? ""),
+  myeontap: o.myeontap ?? /면탑/.test(o.placement ?? ""),
+  stats: o.stats ?? [],
+});
+export const lastStat = (o: Outcome) => o.stats?.[o.stats.length - 1] ?? null;
 
 export const newOutcome = (owner = ""): Outcome => ({
   id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
@@ -52,6 +66,9 @@ export const newOutcome = (owner = ""): Outcome => ({
   publishedTitle: "",
   placement: "미정",
   naverRank: null,
+  daemun: false,
+  myeontap: false,
+  stats: [],
   minutes: null,
   baselineMinutes: null,
   memo: "",
@@ -62,7 +79,11 @@ export type Summary = {
   total: number;
   pitched: number; // 피칭 이후 단계
   published: number;
-  topPlacement: number; // 대문 + 면탑
+  topPlacement: number; // 대문 또는 면탑 (기사 수)
+  daemun: number;
+  myeontap: number;
+  comments: number; // 게재 기사 최신 댓글 합
+  reactions: number; // 게재 기사 최신 공감 합
   ranked: number; // 네이버 랭킹 진입
   publishRate: number | null; // 게재 / 피칭
   avgMinutes: number | null;
@@ -72,7 +93,8 @@ export type Summary = {
 const PITCHED: Stage[] = ["피칭", "수락", "게재", "보류·거절"];
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
-export function summarize(list: Outcome[]): Summary {
+export function summarize(list0: Outcome[]): Summary {
+  const list = list0.map(normalizeOutcome);
   const pitched = list.filter((o) => PITCHED.includes(o.stage)).length;
   const published = list.filter((o) => o.stage === "게재").length;
   const timed = list.filter((o) => o.minutes && o.baselineMinutes);
@@ -82,7 +104,11 @@ export function summarize(list: Outcome[]): Summary {
     total: list.length,
     pitched,
     published,
-    topPlacement: list.filter((o) => o.stage === "게재" && /대문|면탑/.test(o.placement)).length,
+    topPlacement: list.filter((o) => o.stage === "게재" && (o.daemun || o.myeontap)).length,
+    daemun: list.filter((o) => o.stage === "게재" && o.daemun).length,
+    myeontap: list.filter((o) => o.stage === "게재" && o.myeontap).length,
+    comments: list.reduce((s, o) => s + (lastStat(o)?.comments ?? 0), 0),
+    reactions: list.reduce((s, o) => s + (lastStat(o)?.reactions ?? 0), 0),
     ranked: list.filter((o) => o.naverRank != null).length,
     publishRate: pitched ? published / pitched : null,
     avgMinutes: am,
@@ -94,7 +120,7 @@ export function summarize(list: Outcome[]): Summary {
 /* ---------- 엑셀 ---------- */
 export async function exportOutcomesXlsx(list: Outcome[]) {
   const XLSX = await import("xlsx");
-  const rows = list.map((o) => ({
+  const rows = list.map(normalizeOutcome).map((o) => ({
     등록일: o.createdAt.slice(0, 10),
     담당자: o.owner,
     브랜드: o.brand,
@@ -108,7 +134,10 @@ export async function exportOutcomesXlsx(list: Outcome[]) {
     피칭일: o.pitchDate,
     단계: o.stage,
     게재일: o.publishDate,
-    게재위치: o.placement,
+    대문: o.daemun ? "O" : "",
+    면탑: o.myeontap ? "O" : "",
+    댓글: lastStat(o)?.comments ?? "",
+    공감: lastStat(o)?.reactions ?? "",
     "네이버 랭킹 최고 순위": o.naverRank ?? "",
     게재기사: o.publishedTitle,
     기사주소: o.url,
@@ -126,7 +155,8 @@ export async function exportOutcomesXlsx(list: Outcome[]) {
     ["피칭", s.pitched, tool.pitched, base.pitched],
     ["게재", s.published, tool.published, base.published],
     ["게재율(게재/피칭)", pct(s.publishRate), pct(tool.publishRate), pct(base.publishRate)],
-    ["대문·면탑", s.topPlacement, tool.topPlacement, base.topPlacement],
+    ["대문", s.daemun, tool.daemun, base.daemun],
+    ["면탑", s.myeontap, tool.myeontap, base.myeontap],
     ["네이버 랭킹 진입", s.ranked, tool.ranked, base.ranked],
     ["평균 소요(분)", s.avgMinutes?.toFixed(0) ?? "", tool.avgMinutes?.toFixed(0) ?? "", base.avgMinutes?.toFixed(0) ?? ""],
     ["시간 단축률", pct(s.savedPct), pct(tool.savedPct), ""],
@@ -135,4 +165,36 @@ export async function exportOutcomesXlsx(list: Outcome[]) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), "요약");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "성과 기록");
   XLSX.writeFile(wb, `성과기록_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+/* ---------- 목표 ---------- */
+export const GOAL_KEYS = [
+  { key: "daemun", label: "대문" },
+  { key: "myeontap", label: "면탑" },
+  { key: "published", label: "게재" },
+  { key: "pitched", label: "피칭" },
+] as const;
+export type GoalKey = (typeof GOAL_KEYS)[number]["key"];
+export type Goals = { year: Record<GoalKey, number>; month: Record<GoalKey, number> };
+export const emptyGoals = (): Goals => ({ year: { daemun: 0, myeontap: 0, published: 0, pitched: 0 }, month: { daemun: 0, myeontap: 0, published: 0, pitched: 0 } });
+
+/** 월별 실적 (기준일: 게재는 게재일, 피칭은 피칭일, 없으면 등록일) */
+export function monthly(list0: Outcome[], year: number) {
+  const list = list0.map(normalizeOutcome);
+  const months = Array.from({ length: 12 }, (_, i) => ({ m: i + 1, pitched: 0, published: 0, daemun: 0, myeontap: 0, comments: 0, reactions: 0 }));
+  for (const o of list) {
+    const pd = o.pitchDate || o.createdAt.slice(0, 10);
+    if (["피칭", "수락", "게재", "보류·거절"].includes(o.stage) && +pd.slice(0, 4) === year) months[+pd.slice(5, 7) - 1].pitched++;
+    if (o.stage === "게재") {
+      const d = o.publishDate || pd;
+      if (+d.slice(0, 4) !== year) continue;
+      const m = months[+d.slice(5, 7) - 1];
+      m.published++;
+      if (o.daemun) m.daemun++;
+      if (o.myeontap) m.myeontap++;
+      m.comments += lastStat(o)?.comments ?? 0;
+      m.reactions += lastStat(o)?.reactions ?? 0;
+    }
+  }
+  return months;
 }

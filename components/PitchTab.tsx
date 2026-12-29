@@ -121,7 +121,7 @@ export default function PitchTab() {
   const ev = evidence && doc ? evidence : liveEvidence;
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto max-w-[1600px] space-y-4 px-4 py-5 sm:px-6">
       <div>
         <h1 className="text-2xl font-bold">기획 자료 준비</h1>
         <p className="mt-1 text-sm text-slate-500">
