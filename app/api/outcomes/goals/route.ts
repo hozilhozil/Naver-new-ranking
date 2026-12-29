@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { hget, hset, storeReady } from "@/lib/sharedStore";
-import { emptyGoals, type Goals } from "@/lib/outcomes";
+import { normalizeGoals, type Goals } from "@/lib/outcomes";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
   const year = req.nextUrl.searchParams.get("year") ?? String(new Date().getFullYear());
   try {
     const g = await hget<Goals>("settings", `goals:${year}`);
-    return NextResponse.json({ year, goals: g ?? emptyGoals() }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ year, goals: normalizeGoals(g) }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     return NextResponse.json({ error: "조회 실패", message: (e as Error).message }, { status: 502 });
   }
@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
   try {
     const { year, goals } = (await req.json()) as { year: string; goals: Goals };
     if (!/^\d{4}$/.test(String(year))) return NextResponse.json({ error: "잘못된 연도" }, { status: 400 });
-    await hset("settings", `goals:${year}`, goals);
+    await hset("settings", `goals:${year}`, normalizeGoals(goals));
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ error: "저장 실패", message: (e as Error).message }, { status: 502 });

@@ -6,6 +6,8 @@ import { ALL_PLAN_BRANDS } from "@/lib/elandBrands";
 import { aidOf } from "@/lib/archiveFormat";
 import {
   emptyGoals,
+  normalizeGoals,
+  yearGoal,
   exportOutcomesXlsx,
   GOAL_KEYS,
   lastStat,
@@ -19,6 +21,7 @@ import {
   type Goals,
   type Outcome,
   type StatSnap,
+  RANK_TOP,
 } from "@/lib/outcomes";
 
 export const OUTCOME_PREFILL = "naver-ranking:outcome-prefill";
@@ -48,7 +51,7 @@ export default function OutcomesTab() {
   useEffect(() => {
     fetch(`/api/outcomes/goals?year=${year}`, { cache: "no-store" })
       .then((r) => r.json())
-      .then((j) => setGoals({ ...emptyGoals(), ...(j.goals ?? {}) }))
+      .then((j) => setGoals(normalizeGoals(j.goals)))
       .catch(() => {});
   }, [year]);
   async function saveGoals(g: Goals) {
@@ -148,8 +151,8 @@ export default function OutcomesTab() {
         <Stat label="게재 (게재율)" value={`${all.published} (${pct(all.publishRate)})`} />
         <Stat label="대문" value={all.daemun} strong />
         <Stat label="면탑" value={all.myeontap} strong />
-        <Stat label="랭킹 진입 · 반응" value={all.ranked} sub={`댓글 ${all.comments.toLocaleString()} · 공감 ${all.reactions.toLocaleString()}`} />
-        <Stat label="시간 단축률" value={pct(all.savedPct)} sub={all.avgMinutes != null ? `평균 ${Math.round(all.avgMinutes)}분 / 기존 ${Math.round(all.avgBaseline ?? 0)}분` : "소요 시간을 적으면 계산"} />
+        <Stat label="랭킹 진입률 (TOP5)" value={pct(all.rankRate)} sub={`피칭 ${all.pitched}건 중 ${all.ranked}건 TOP5 진입`} />
+        <Stat label="기사 반응" value={`${all.comments.toLocaleString()}`} sub={`댓글 합계 · 공감 ${all.reactions.toLocaleString()}`} />
       </div>
       <GoalsPanel list={list} year={year} setYear={setYear} goals={goals} onEdit={() => setEditGoals(true)} />
       {editGoals && <GoalEditor value={goals} year={year} onCancel={() => setEditGoals(false)} onSave={saveGoals} />}
@@ -164,8 +167,8 @@ export default function OutcomesTab() {
                 <th>게재율</th>
                 <th>대문</th>
                 <th>면탑</th>
-                <th>랭킹 진입</th>
-                <th>평균 소요</th>
+                <th>TOP5 진입</th>
+                <th>랭킹 진입률(TOP5)</th>
               </tr>
             </thead>
             <tbody>
@@ -182,7 +185,7 @@ export default function OutcomesTab() {
                     <td>{x.daemun}</td>
                     <td>{x.myeontap}</td>
                     <td>{x.ranked}</td>
-                    <td>{x.avgMinutes != null ? `${Math.round(x.avgMinutes)}분` : "—"}</td>
+                    <td>{pct(x.rankRate)}</td>
                   </tr>
                 );
               })}
@@ -249,7 +252,7 @@ export default function OutcomesTab() {
                   )}
                 </td>
                 <td className="px-3 py-2 text-xs">
-                  {o.naverRank ? `${o.naverRank}위` : "—"}
+                  {o.naverRank ? <span className={o.naverRank <= RANK_TOP ? "font-semibold text-emerald-700" : "text-slate-500"}>{o.naverRank}위{o.naverRank <= RANK_TOP ? " · TOP5" : ""}</span> : "—"}
                   {lastStat(o) && (
                     <span className="block text-slate-400">
                       댓글 {lastStat(o)!.comments ?? "—"} · 공감 {lastStat(o)!.reactions ?? "—"}
@@ -413,8 +416,6 @@ function Editor({ value, onCancel, onSave, onDelete }: { value: Outcome; onCance
               </L>
             </>
           )}
-          <L t="이번 소요 시간(분)"><input type="number" value={o.minutes ?? ""} onChange={(e) => set({ minutes: num(e.target.value) })} placeholder="기획~기획자료 완성" className={field} /></L>
-          <L t="기존 방식이면(분)"><input type="number" value={o.baselineMinutes ?? ""} onChange={(e) => set({ baselineMinutes: num(e.target.value) })} placeholder="예상 시간" className={field} /></L>
           <L t="메모" wide><textarea value={o.memo} onChange={(e) => set({ memo: e.target.value })} rows={3} className={field} /></L>
         </div>
         {needsReview && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">AI 초안을 쓴 기획입니다. 피칭 단계로 넘기기 전에 &lsquo;AI 초안 검수&rsquo;를 체크해 주세요.</p>}
@@ -504,7 +505,7 @@ function GoalsPanel({ list, year, setYear, goals, onEdit }: { list: Outcome[]; y
   const tot = months.reduce((a, m) => ({ pitched: a.pitched + m.pitched, published: a.published + m.published, daemun: a.daemun + m.daemun, myeontap: a.myeontap + m.myeontap }), { pitched: 0, published: 0, daemun: 0, myeontap: 0 });
   const nowM = new Date().getFullYear() === year ? new Date().getMonth() : new Date().getFullYear() > year ? 11 : -1;
   const thisMonth = nowM >= 0 ? months[nowM] : null;
-  const hasGoal = GOAL_KEYS.some((g) => goals.year[g.key] || goals.month[g.key]);
+  const hasGoal = GOAL_KEYS.some((g) => yearGoal(goals, g.key) > 0);
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -518,8 +519,8 @@ function GoalsPanel({ list, year, setYear, goals, onEdit }: { list: Outcome[]; y
         {GOAL_KEYS.map(({ key, label }) => (
           <div key={key} className="rounded-lg bg-slate-50 p-3">
             <div className="text-xs text-slate-500">{label}</div>
-            <Progress label="연간" value={tot[key as keyof typeof tot]} goal={goals.year[key]} />
-            {thisMonth && <Progress label={`${nowM + 1}월`} value={thisMonth[key as keyof typeof thisMonth] as number} goal={goals.month[key]} />}
+            <Progress label={goals.year[key] ? "연간" : "연간(월 합계)"} value={tot[key as keyof typeof tot]} goal={yearGoal(goals, key)} />
+            {thisMonth && <Progress label={`${nowM + 1}월`} value={thisMonth[key as keyof typeof thisMonth] as number} goal={goals.months[key][nowM]} />}
           </div>
         ))}
       </div>
@@ -547,8 +548,9 @@ function Progress({ label, value, goal }: { label: string; value: number; goal: 
 /** 월별 막대: 대문 / 면탑 / 그 외 게재를 나란히, 피칭은 연한 막대, 월 목표(대문+면탑)는 점선 */
 function MonthlyChart({ months, goals }: { months: ReturnType<typeof monthly>; goals: Goals }) {
   const W = 1400, H = 230, L = 30, B = 24, T = 10;
-  const goalLine = goals.month.daemun + goals.month.myeontap;
-  const max = Math.max(4, goalLine, goals.month.published, ...months.map((m) => Math.max(m.pitched, m.published)));
+  const goalOf = (i: number) => goals.months.daemun[i] + goals.months.myeontap[i];
+  const goalLine = Math.max(0, ...months.map((_, i) => goalOf(i)));
+  const max = Math.max(4, goalLine, ...goals.months.published, ...months.map((m) => Math.max(m.pitched, m.published)));
   const cw = (W - L) / 12;
   const y = (v: number) => H - B - (v / max) * (H - B - T);
   const bars = [
@@ -565,7 +567,7 @@ function MonthlyChart({ months, goals }: { months: ReturnType<typeof monthly>; g
         {bars.map((b) => (
           <span key={b.k}><span className="mr-1 inline-block h-2 w-3 rounded-sm align-middle" style={{ background: b.color }} />{b.label}</span>
         ))}
-        {goalLine > 0 && <span><span className="mr-1 inline-block w-4 border-t-2 border-dashed border-rose-400 align-middle" />월 목표(대문+면탑 {goalLine})</span>}
+        {goalLine > 0 && <span><span className="mr-1 inline-block w-4 border-t-2 border-dashed border-rose-400 align-middle" />월별 목표(대문+면탑)</span>}
         <span className="ml-auto text-slate-600">{tip}</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" onMouseLeave={() => setTip("")}>
@@ -576,47 +578,93 @@ function MonthlyChart({ months, goals }: { months: ReturnType<typeof monthly>; g
           </g>
         ))}
         {months.map((m, i) => (
-          <g key={m.m} onMouseEnter={() => setTip(`${m.m}월 · 피칭 ${m.pitched} · 게재 ${m.published} · 대문 ${m.daemun} · 면탑 ${m.myeontap} · 댓글 ${m.comments} · 공감 ${m.reactions}`)}>
+          <g key={m.m} onMouseEnter={() => setTip(`${m.m}월 · 피칭 ${m.pitched}/${goals.months.pitched[i] || "-"} · 게재 ${m.published}/${goals.months.published[i] || "-"} · 대문 ${m.daemun}/${goals.months.daemun[i] || "-"} · 면탑 ${m.myeontap}/${goals.months.myeontap[i] || "-"} · 랭킹 TOP5 ${m.ranked} · 댓글 ${m.comments} · 공감 ${m.reactions}`)}>
             <rect x={L + i * cw} y={T} width={cw} height={H - B - T} fill="transparent" />
             {bars.map((b, j) => (
               <rect key={b.k} x={L + i * cw + 5 + j * bw} y={y(m[b.k])} width={bw - 2} height={H - B - y(m[b.k])} rx={2} fill={b.color} />
             ))}
             <text x={L + i * cw + cw / 2} y={H - 8} fontSize="11" textAnchor="middle" fill="#64748b">{m.m}월</text>
+            {goalOf(i) > 0 && (
+              <>
+                <line x1={L + i * cw + 3} x2={L + (i + 1) * cw - 3} y1={y(goalOf(i))} y2={y(goalOf(i))} stroke="#fb7185" strokeWidth={1.5} strokeDasharray="5 4" />
+                <text x={L + (i + 1) * cw - 4} y={y(goalOf(i)) - 3} fontSize="10" textAnchor="end" fill="#e11d48">목표 {goalOf(i)}</text>
+              </>
+            )}
           </g>
         ))}
-        {goalLine > 0 && <line x1={L} x2={W} y1={y(goalLine)} y2={y(goalLine)} stroke="#fb7185" strokeWidth={1.5} strokeDasharray="5 4" />}
       </svg>
     </div>
   );
 }
 
 function GoalEditor({ value, year, onCancel, onSave }: { value: Goals; year: number; onCancel: () => void; onSave: (g: Goals) => void }) {
-  const [g, setG] = useState<Goals>(value);
-  const set = (scope: "year" | "month", k: GoalKey, v: string) => setG((x) => ({ ...x, [scope]: { ...x[scope], [k]: Math.max(0, Number(v) || 0) } }));
+  const [g, setG] = useState<Goals>(normalizeGoals(value));
+  const num = (v: string) => Math.max(0, Number(v) || 0);
+  const setMonth = (k: GoalKey, i: number, v: string) =>
+    setG((x) => ({ ...x, months: { ...x.months, [k]: x.months[k].map((n, j) => (j === i ? num(v) : n)) } }));
+  const fillAll = (k: GoalKey, v: number) => setG((x) => ({ ...x, months: { ...x.months, [k]: x.months[k].map(() => v) } }));
+  const setYear = (k: GoalKey, v: string) => setG((x) => ({ ...x, year: { ...x.year, [k]: num(v) } }));
+  const sum = (k: GoalKey) => g.months[k].reduce((a, b) => a + b, 0);
+  const cell = "w-14 rounded border border-slate-300 px-1.5 py-1 text-center text-sm";
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30" onClick={onCancel}>
-      <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4" onClick={onCancel}>
+      <div className="max-h-full w-full max-w-5xl overflow-auto rounded-xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <h2 className="mb-1 text-lg font-semibold">{year}년 팀 목표</h2>
-        <p className="mb-3 text-xs text-slate-500">팀 전체가 같은 목표를 봅니다. 월 목표는 매달 같은 기준으로 비교합니다.</p>
-        <table className="w-full text-sm">
-          <thead className="text-left text-xs text-slate-500">
-            <tr><th className="py-1">항목</th><th>연간</th><th>월간</th></tr>
-          </thead>
-          <tbody>
-            {GOAL_KEYS.map(({ key, label }) => (
-              <tr key={key}>
-                <td className="py-1.5 font-medium">{label}</td>
-                <td><input type="number" min={0} value={g.year[key] || ""} onChange={(e) => set("year", key, e.target.value)} className="w-24 rounded border border-slate-300 px-2 py-1" /></td>
-                <td><input type="number" min={0} value={g.month[key] || ""} onChange={(e) => set("month", key, e.target.value)} className="w-24 rounded border border-slate-300 px-2 py-1" /></td>
+        <p className="mb-3 text-xs text-slate-500">
+          달마다 목표를 따로 넣을 수 있습니다. 시즌(예: 2·3월 새 학기, 9·10월 FW)에 맞춰 높게 잡으세요. 연간 목표 칸을 비우면 월 목표 합계가 연간 목표가 됩니다. 팀 전체가 같은 목표를 봅니다.
+        </p>
+        <div className="overflow-x-auto">
+          <table className="text-sm">
+            <thead className="text-xs text-slate-500">
+              <tr>
+                <th className="whitespace-nowrap py-1 pr-2 text-left">항목</th>
+                {Array.from({ length: 12 }, (_, i) => (
+                  <th key={i} className="px-0.5 font-medium">{i + 1}월</th>
+                ))}
+                <th className="whitespace-nowrap px-2 font-medium">월 합계</th>
+                <th className="px-2 font-medium">연간 목표</th>
+                <th className="px-2 text-left font-medium">한 번에 채우기</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {GOAL_KEYS.map(({ key, label }) => (
+                <tr key={key}>
+                  <td className="whitespace-nowrap py-1.5 pr-2 font-medium">{label}</td>
+                  {g.months[key].map((v, i) => (
+                    <td key={i} className="px-0.5">
+                      <input type="number" min={0} value={v || ""} onChange={(e) => setMonth(key, i, e.target.value)} className={cell} />
+                    </td>
+                  ))}
+                  <td className="px-2 text-center font-semibold text-slate-700">{sum(key)}</td>
+                  <td className="px-2">
+                    <input type="number" min={0} value={g.year[key] || ""} placeholder={String(sum(key))} onChange={(e) => setYear(key, e.target.value)} className={`${cell} w-16`} />
+                  </td>
+                  <td className="px-2">
+                    <FillAll onFill={(v) => fillAll(key, v)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         <div className="mt-4 flex justify-end gap-2">
           <button onClick={onCancel} className="rounded-lg px-3 py-2 text-sm ring-1 ring-slate-300">취소</button>
           <button onClick={() => onSave(g)} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">저장 (팀 공유)</button>
         </div>
       </div>
     </div>
+  );
+}
+
+/** 12개월에 같은 값을 한 번에 넣는 작은 입력칸 */
+function FillAll({ onFill }: { onFill: (v: number) => void }) {
+  const [v, setV] = useState("");
+  return (
+    <span className="flex items-center gap-1">
+      <input type="number" min={0} value={v} onChange={(e) => setV(e.target.value)} placeholder="값" className="w-14 rounded border border-slate-300 px-1.5 py-1 text-center text-sm" />
+      <button onClick={() => v !== "" && onFill(Math.max(0, Number(v) || 0))} className="whitespace-nowrap rounded bg-slate-100 px-2 py-1 text-xs hover:bg-slate-200">
+        모든 달에
+      </button>
+    </span>
   );
 }
