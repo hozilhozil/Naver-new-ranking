@@ -10,7 +10,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { addDays, dayQuery, rangeQuery, searchNews, type NewsItem } from "../lib/googleNews";
-import { entitiesIn, ENTITY_BY_ID, type GlobalEntity } from "../lib/globalEntities";
+import { entitiesIn, ENTITY_BY_ID, GLOBAL_ENTITIES, TREND_CAT, type GlobalEntity } from "../lib/globalEntities";
 import {
   GLOBAL_START,
   globalMonthPath,
@@ -31,8 +31,27 @@ const GLOBAL_QUERIES = [
   "luxury fashion OR LVMH OR Kering OR Hermès OR Chanel",
   'sneakers OR streetwear OR sportswear OR "fashion week"',
 ];
+// 트렌드·셀럽 기사를 모으는 검색어 — 트렌드 매체 + 사전의 트렌드 표현을 묶어서 조회
+const TREND_MEDIA_QUERIES = [
+  "site:vogue.com OR site:whowhatwear.com OR site:harpersbazaar.com OR site:refinery29.com",
+  "site:businessoffashion.com OR site:wwd.com OR site:elle.com OR site:glamour.com OR site:instyle.com",
+  '"fashion trend" OR "trend alert" OR "TikTok trend" OR "viral" outfit',
+];
+function trendPhraseQueries(): string[] {
+  const phrases = [...new Set(GLOBAL_ENTITIES.filter((e) => e.cat === TREND_CAT).flatMap((e) => e.en))];
+  const out: string[] = [];
+  for (let i = 0; i < phrases.length; i += 14) out.push(phrases.slice(i, i + 14).map((p) => `"${p}"`).join(" OR "));
+  return out;
+}
+const TREND_QUERIES = () => [...TREND_MEDIA_QUERIES, ...trendPhraseQueries()];
+
+/** 트렌드 수집 방식이 바뀌면 숫자를 올립니다 → 과거 날짜도 backfill 때 트렌드만 다시 채움 */
+const TREND_VERSION = 1;
+
 const MIN_SOURCES = 2; // 해외 매체 2곳 이상 다룬 것만 이슈로
-const MAX_ISSUES = 15; // 하루 최대 이슈 수 (국내 확인 요청 수 제한)
+const MIN_TREND_SOURCES = 1; // 트렌드 표현은 구체적이라 1곳이어도 표시 (매체 수로 순서)
+const MAX_ISSUES = 15; // 하루 최대 브랜드·산업 이슈 수 (국내 확인 요청 수 제한)
+const MAX_TRENDS = 10; // 하루 최대 트렌드 이슈 수
 
 async function readJson<T>(rel: string, fallback: T): Promise<T> {
   try {
@@ -53,6 +72,7 @@ const head = (i: NewsItem): Headline => [i.title, i.source, i.link];
 /* ---------- 국내 보도량 ---------- */
 function krQuery(e: GlobalEntity) {
   if (e.cat === "정책·이슈") return e.ko[0]; // 일반 주제는 따옴표 없이
+  if (e.cat === TREND_CAT) return e.ko.map((k) => `"${k}"`).join(" OR "); // 트렌드는 국내에서 부르는 말로만
   const terms = [...e.ko.map((k) => `"${k}"`), ...(e.en[0].length >= 4 ? [`"${e.en[0]}"`] : [])];
   return terms.join(" OR ");
 }
@@ -77,10 +97,10 @@ async function checkKorea(issue: GlobalIssue, date: string, ranked: string[]) {
 }
 
 /* ---------- 하루 수집 ---------- */
-async function collectDay(date: string): Promise<GlobalDay> {
+async function fetchAll(queries: string[], date: string): Promise<Map<string, NewsItem>> {
   const all = new Map<string, NewsItem>();
   let ok = 0;
-  for (const q of GLOBAL_QUERIES) {
+  for (const q of queries) {
     try {
       for (const it of await searchNews(dayQuery(q, date), "global")) {
         // 주가 시세·종목 페이지는 기사가 아니므로 제외 (예: "LVMH ... (LVMUY) Stock Price")
@@ -89,38 +109,43 @@ async function collectDay(date: string): Promise<GlobalDay> {
       }
       ok++;
     } catch (err) {
-      console.warn(`  ✗ 해외 검색 실패 (${q}): ${(err as Error).message}`);
+      console.warn(`  ✗ 해외 검색 실패 (${q.slice(0, 60)}): ${(err as Error).message}`);
     }
     await pause(2500);
   }
   if (!ok) throw new Error("해외 기사 검색이 모두 실패했습니다.");
+  return all;
+}
 
-  // 사전 항목별로 묶기
+function groupIssues(items: Iterable<NewsItem>, onlyTrend: boolean): GlobalIssue[] {
   const groups = new Map<string, { e: GlobalEntity; items: NewsItem[] }>();
-  for (const it of all.values()) {
+  for (const it of items) {
     for (const e of entitiesIn(it.title)) {
+      if (onlyTrend && e.cat !== TREND_CAT) continue;
       const g = groups.get(e.id) ?? { e, items: [] };
       g.items.push(it);
       groups.set(e.id, g);
     }
   }
-  const issues: GlobalIssue[] = [...groups.values()]
-    .map(({ e, items }) => ({
-      id: e.id,
-      name: e.ko[0],
-      en: e.en[0],
-      cat: e.cat,
-      n: items.length,
-      sources: [...new Set(items.map((i) => i.source).filter(Boolean))],
-      heads: items.slice(0, 6).map(head),
-      kr: 0,
-      krHeads: [],
-      rank: false,
-    }))
-    .filter((i) => i.sources.length >= MIN_SOURCES)
-    .sort((a, b) => b.sources.length - a.sources.length || b.n - a.n)
-    .slice(0, MAX_ISSUES);
+  const all = [...groups.values()].map(({ e, items }) => ({
+    id: e.id,
+    name: e.ko[0],
+    en: e.en[0],
+    cat: e.cat,
+    n: items.length,
+    sources: [...new Set(items.map((i) => i.source).filter(Boolean))],
+    heads: items.slice(0, 6).map(head),
+    kr: 0,
+    krHeads: [],
+    rank: false,
+  }));
+  const top = (list: GlobalIssue[], min: number, max: number) =>
+    list.filter((i) => i.sources.length >= min).sort((a, b) => b.sources.length - a.sources.length || b.n - a.n).slice(0, max);
+  const trends = top(all.filter((i) => i.cat === TREND_CAT), MIN_TREND_SOURCES, MAX_TRENDS);
+  return onlyTrend ? trends : [...trends, ...top(all.filter((i) => i.cat !== TREND_CAT), MIN_SOURCES, MAX_ISSUES)];
+}
 
+async function checkAll(issues: GlobalIssue[], date: string) {
   const ranked = await rankingTitles(date);
   for (const issue of issues) {
     try {
@@ -131,9 +156,22 @@ async function collectDay(date: string): Promise<GlobalDay> {
     }
     await pause(2500);
   }
+}
 
+async function collectDay(date: string): Promise<GlobalDay> {
+  const all = await fetchAll([...GLOBAL_QUERIES, ...TREND_QUERIES()], date);
+  const issues = groupIssues(all.values(), false);
+  await checkAll(issues, date);
   const now = new Date().toISOString();
-  return { date, fetchedAt: now, krCheckedAt: now, total: all.size, issues };
+  return { date, fetchedAt: now, krCheckedAt: now, total: all.size, issues, tv: TREND_VERSION };
+}
+
+/** 이미 수집된 날짜에 트렌드·소비 이슈만 새로 채움 (기존 브랜드 이슈는 그대로) */
+async function addTrends(day: GlobalDay): Promise<GlobalDay> {
+  const all = await fetchAll(TREND_QUERIES(), day.date);
+  const trends = groupIssues(all.values(), true);
+  await checkAll(trends, day.date);
+  return { ...day, issues: [...trends, ...day.issues.filter((i) => i.cat !== TREND_CAT)], tv: TREND_VERSION };
 }
 
 async function saveDay(day: GlobalDay) {
@@ -147,7 +185,8 @@ async function saveDay(day: GlobalDay) {
   idx.updatedAt = new Date().toISOString();
   await writeJson("global/index.json", idx);
   const gaps = day.issues.filter((i) => i.kr === 0).length;
-  console.log(`✓ ${day.date}  해외 기사 ${day.total}건 · 이슈 ${day.issues.length}개 · 국내 미보도 ${gaps}개`);
+  const tr = day.issues.filter((i) => i.cat === TREND_CAT).map((i) => i.name);
+  console.log(`✓ ${day.date}  해외 기사 ${day.total}건 · 이슈 ${day.issues.length}개 · 국내 미보도 ${gaps}개 · 트렌드 ${tr.length}개${tr.length ? ` (${tr.join(", ")})` : ""}`);
 }
 
 /** 국내 보도량만 다시 확인 (최근 날짜는 국내 기사가 뒤늦게 나올 수 있어서) */
@@ -175,7 +214,7 @@ async function backfill(max: number) {
   const have = new Set(idx.dates);
   const todo: string[] = [];
   for (let d = yesterday(); d >= GLOBAL_START && todo.length < max; d = addDays(d, -1)) if (!have.has(d)) todo.push(d);
-  if (!todo.length) return console.log("채울 날짜가 없습니다. (2025-01-01 이후 전부 수집됨)");
+  if (!todo.length) return trendBackfill(idx.dates, max);
 
   let streak = 0;
   for (const d of todo) {
@@ -187,6 +226,36 @@ async function backfill(max: number) {
       const i = await readJson<GlobalIndex>("global/index.json", { updatedAt: "", dates: [], failed: [] });
       i.failed = [...new Set([...i.failed, d])];
       await writeJson("global/index.json", i);
+      if (++streak >= 3) {
+        console.error("연속 3일 실패 — 접속 제한 가능성이 있어 멈춥니다. 다음 실행 때 이어서 채웁니다.");
+        process.exitCode = 1;
+        return;
+      }
+      await pause(60_000);
+    }
+  }
+}
+
+/** 빈 날짜가 없으면: 트렌드 사전이 들어가기 전 날짜에 트렌드·소비 이슈를 최근 날짜부터 채움 */
+async function trendBackfill(dates: string[], max: number) {
+  const todo: string[] = [];
+  const months = new Map<string, GlobalMonth>();
+  for (const d of [...dates].sort().reverse()) {
+    if (todo.length >= max) break;
+    const m = d.slice(0, 7);
+    if (!months.has(m)) months.set(m, await readJson<GlobalMonth>(globalMonthPath(m), {}));
+    const day = months.get(m)![d];
+    if (day && (day.tv ?? 0) < TREND_VERSION) todo.push(d);
+  }
+  if (!todo.length) return console.log("채울 날짜가 없습니다. (모든 날짜 수집·트렌드 반영 완료)");
+  console.log(`트렌드·소비 이슈 채우기: ${todo[0]} → ${todo[todo.length - 1]} (${todo.length}일)`);
+  let streak = 0;
+  for (const d of todo) {
+    try {
+      await saveDay(await addTrends(months.get(d.slice(0, 7))![d]));
+      streak = 0;
+    } catch (err) {
+      console.warn(`✗ ${d}  ${(err as Error).message}`);
       if (++streak >= 3) {
         console.error("연속 3일 실패 — 접속 제한 가능성이 있어 멈춥니다. 다음 실행 때 이어서 채웁니다.");
         process.exitCode = 1;

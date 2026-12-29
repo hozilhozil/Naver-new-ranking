@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { GLOBAL_CATS } from "@/lib/globalEntities";
+import { ENTITY_BY_ID, GLOBAL_CATS, TREND_CAT } from "@/lib/globalEntities";
 import {
   GAP_LABEL,
   GLOBAL_START,
@@ -46,7 +46,7 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 /** 기간 보기용: 같은 이슈를 여러 날에 걸쳐 합침 */
-type Agg = GlobalIssue & { days: string[]; daySources: number };
+type Agg = GlobalIssue & { days: string[]; daySources: number; recent?: number };
 
 export default function GlobalTab() {
   const [index, setIndex] = useState<{ dates: string[]; first: string | null; last: string | null } | null>(null);
@@ -80,7 +80,8 @@ export default function GlobalTab() {
 
   // 날짜별: 달력 표시를 위해 그 달 전체를 불러옴 / 기간별: 기간 전체
   const monthEnd = (m: string) => addDays(`${addDays(`${m}-28`, 7).slice(0, 7)}-01`, -1);
-  const fetchFrom = mode === "day" ? (calMonth ? `${calMonth}-01` : "") : from;
+  // 날짜별 보기에서도 '최근 7일 중 며칠 화제였는지' 계산하려고 그 달 1일보다 7일 앞부터 불러옴
+  const fetchFrom = mode === "day" ? (calMonth ? addDays(`${calMonth}-01`, -7) : "") : from;
   const fetchTo = mode === "day" ? (calMonth ? monthEnd(calMonth) : "") : to;
   useEffect(() => {
     if (!calMonth || !fetchFrom || !fetchTo || fetchFrom > fetchTo) return;
@@ -96,7 +97,15 @@ export default function GlobalTab() {
 
   // 화면에 보일 이슈 목록
   const issues: Agg[] = useMemo(() => {
-    if (mode === "day") return (dayData?.issues ?? []).map((i) => ({ ...i, days: [day], daySources: i.sources.length }));
+    if (mode === "day") {
+      const week = days.filter((d) => d.date <= day && d.date > addDays(day, -7));
+      return (dayData?.issues ?? []).map((i) => ({
+        ...i,
+        days: [day],
+        daySources: i.sources.length,
+        recent: week.filter((d) => d.issues.some((x) => x.id === i.id)).length,
+      }));
+    }
     const map = new Map<string, Agg>();
     for (const d of days) {
       if (d.date < from || d.date > to) continue;
@@ -134,6 +143,12 @@ export default function GlobalTab() {
         i.heads.some(([t]) => t.toLowerCase().includes(query))
     )
     .sort((a, b) => gapScore(b) - gapScore(a) || b.daySources - a.daySources);
+  // 트렌드는 '얼마나 여러 매체·여러 날 다뤘는지'가 기획 근거라 그 순서로
+  const trendList = filtered
+    .filter((i) => i.cat === TREND_CAT)
+    .sort((a, b) => (b.recent ?? b.days.length) - (a.recent ?? a.days.length) || b.daySources - a.daySources || gapScore(b) - gapScore(a));
+  const otherList = filtered.filter((i) => i.cat !== TREND_CAT);
+  const trendPending = mode === "day" ? !!dayData && !dayData.tv : days.some((d) => d.date >= from && d.date <= to && !d.tv);
 
   const countBy = (lv: GapLevel) => issues.filter((i) => (cat === "전체" || i.cat === cat) && levelOf(i) === lv).length;
   const catCount = (c: string) => issues.filter((i) => i.cat === c).length;
@@ -158,6 +173,11 @@ export default function GlobalTab() {
     ]);
   }
 
+  const pickDay = (d: string) => {
+    setMode("day");
+    setDay(d);
+    setCalMonth(d.slice(0, 7));
+  };
   const min = index?.first ?? GLOBAL_START;
   const max = index?.last ?? "";
   const empty = index !== null && index.dates.length === 0;
@@ -169,7 +189,7 @@ export default function GlobalTab() {
     <div>
       <TabHeader
         title="글로벌 이슈 갭"
-        desc="해외(영어권) 패션 기사에서 여러 매체가 다룬 브랜드·인물·행사·이슈를 찾고, 같은 시기 국내 기사 수와 비교해 '해외에선 화제인데 국내엔 덜 알려진' 소재를 보여 줍니다. 2025년 1월 1일부터 매일 업데이트됩니다."
+        desc="해외(영어권) 패션 기사에서 뜨는 트렌드·소비 키워드(듀프, 코스트 퍼 웨어 등)와 브랜드·인물·행사 이슈를 찾고, 같은 시기 국내 기사 수와 비교해 '해외에선 화제인데 국내엔 덜 알려진' 소재를 보여 줍니다. 2025년 1월 1일부터 매일 업데이트됩니다."
       >
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex rounded-lg bg-slate-100 p-1">
@@ -259,7 +279,11 @@ export default function GlobalTab() {
 
           {/* 요약 */}
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <Stat label={mode === "day" ? "해외 화제 이슈" : "기간 내 해외 화제 이슈"} value={`${issues.length}개`} sub={mode === "day" && dayData ? `해외 패션 기사 ${dayData.total}건에서 추림` : `${from ? dot(from) : ""} ~ ${to ? dot(to) : ""}`} />
+            <Stat
+              label={mode === "day" ? "해외 화제 이슈" : "기간 내 해외 화제 이슈"}
+              value={`${issues.length}개`}
+              sub={`트렌드 ${issues.filter((i) => i.cat === TREND_CAT).length} · 브랜드·산업 ${issues.filter((i) => i.cat !== TREND_CAT).length}${mode === "day" && dayData ? ` · 해외 기사 ${dayData.total}건` : ""}`}
+            />
             <Stat label="국내 미보도" value={`${countBy("none")}개`} sub="같은 시기 국내 기사 0건" tone="rose" />
             <Stat label="국내 보도 적음" value={`${countBy("low")}개`} sub="국내 기사 3건 이하 또는 해외 매체 수의 절반 미만" tone="amber" />
             <Stat label="갭이 가장 큰 이슈" value={biggest ? biggest.name : "—"} sub={biggest ? `해외 ${biggest.sources.length}개 매체 · 국내 ${Math.max(0, biggest.kr)}건` : ""} />
@@ -269,22 +293,26 @@ export default function GlobalTab() {
             <p className="py-20 text-center text-sm text-slate-500">불러오는 중…</p>
           ) : mode === "day" && !dayData && !empty ? (
             <p className="py-20 text-center text-sm text-slate-500">{dot(day)} 데이터가 아직 수집되지 않았습니다. 오른쪽 달력에서 수집된 날짜를 골라 주세요.</p>
-          ) : filtered.length === 0 && !empty ? (
-            <p className="py-20 text-center text-sm text-slate-500">조건에 맞는 이슈가 없습니다.</p>
           ) : (
-            <div className="space-y-3">
-              {filtered.map((i) => (
-                <IssueCard
-                  key={i.id}
-                  issue={i}
-                  mode={mode}
-                  onPickDay={(d) => {
-                    setMode("day");
-                    setDay(d);
-                    setCalMonth(d.slice(0, 7));
-                  }}
-                />
-              ))}
+            <div className="space-y-6">
+              {(cat === "전체" || cat === TREND_CAT) && (
+                <IssueSection
+                  title="트렌드·소비 키워드"
+                  desc="브랜드가 아니라 '현상'이라 기획 소재로 바로 쓰기 좋은 것들입니다. 여러 날·여러 매체에서 이어지는 키워드일수록 위에 둡니다."
+                  empty={trendPending ? "이 기간은 트렌드 사전이 들어가기 전에 수집된 날짜가 섞여 있습니다. 과거 날짜는 매일 자동으로 30일씩(최근 날짜부터) 채워지고, 바로 채우려면 Actions → '글로벌 이슈 갭' → mode=backfill을 실행하면 됩니다." : "이 기간에 잡힌 트렌드 키워드가 없습니다."}
+                >
+                  {trendList.map((i) => (
+                    <IssueCard key={i.id} issue={i} mode={mode} onPickDay={pickDay} />
+                  ))}
+                </IssueSection>
+              )}
+              {cat !== TREND_CAT && (
+                <IssueSection title="브랜드·인물·행사·산업 이슈" desc="해외 매체 2곳 이상이 다룬 브랜드·디자이너·행사·정책 이슈입니다. 국내 보도가 적은 순서로 둡니다." empty="조건에 맞는 이슈가 없습니다.">
+                  {otherList.map((i) => (
+                    <IssueCard key={i.id} issue={i} mode={mode} onPickDay={pickDay} />
+                  ))}
+                </IssueSection>
+              )}
             </div>
           )}
         </div>
@@ -305,10 +333,11 @@ export default function GlobalTab() {
           />
           <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs leading-relaxed text-slate-500 shadow-sm">
             <p className="mb-1 font-semibold text-slate-700">이렇게 판단합니다</p>
-            <p>① Google 뉴스 영어판에서 그날 패션 기사를 모아, 사전에 등록된 브랜드·디자이너·행사·이슈별로 묶습니다. 해외 매체 2곳 이상이 다룬 것만 이슈로 봅니다.</p>
-            <p className="mt-1">② 같은 이슈를 Google 뉴스 한국판에서 그날 전날~3일 뒤까지 검색해 국내 기사 수를 셉니다(최대 100건).</p>
-            <p className="mt-1">③ 국내 기사 0건이면 &lsquo;미보도&rsquo;, 3건 이하이거나 해외 매체 수의 절반에 못 미치면 &lsquo;보도 적음&rsquo;입니다. 최근 5일은 국내 기사가 뒤늦게 나올 수 있어 매일 다시 확인합니다.</p>
-            <p className="mt-1">사전은 lib/globalEntities.ts에서 브랜드·인물을 추가할 수 있습니다.</p>
+            <p>① Google 뉴스 영어판에서 그날 패션 기사를 모읍니다. 산업 뉴스 검색어와 함께 보그·후 왓 웨어·BoF 같은 트렌드 매체, 트렌드 표현(status dupe, cost per wear 등)으로도 따로 찾습니다.</p>
+            <p className="mt-1">② 사전에 등록된 트렌드 키워드(하루 최대 10개, 매체 1곳 이상)와 브랜드·디자이너·행사·이슈(최대 15개, 매체 2곳 이상)별로 묶습니다.</p>
+            <p className="mt-1">③ 같은 이슈를 Google 뉴스 한국판에서 그날 전날~3일 뒤까지 검색해 국내 기사 수를 셉니다(최대 100건).</p>
+            <p className="mt-1">④ 국내 기사 0건이면 &lsquo;미보도&rsquo;, 3건 이하이거나 해외 매체 수의 절반에 못 미치면 &lsquo;보도 적음&rsquo;입니다. 최근 5일은 국내 기사가 뒤늦게 나올 수 있어 매일 다시 확인합니다.</p>
+            <p className="mt-1">트렌드 키워드는 국내에서 실제로 부르는 말(예: 듀프, 코스트 퍼 웨어)로 국내 기사를 셉니다. 사전은 lib/globalEntities.ts에서 추가할 수 있습니다.</p>
           </div>
         </aside>
       </div>
@@ -321,6 +350,7 @@ function IssueCard({ issue: i, mode, onPickDay }: { issue: Agg; mode: "day" | "r
   const lv = levelOf(i);
   const [open, setOpen] = useState(false);
   const heads = open ? i.heads : i.heads.slice(0, 3);
+  const desc = ENTITY_BY_ID.get(i.id)?.desc;
   return (
     <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -328,6 +358,12 @@ function IssueCard({ issue: i, mode, onPickDay }: { issue: Agg; mode: "day" | "r
         <h3 className="text-lg font-bold">{i.name}</h3>
         <span className="text-sm text-slate-400">{i.en}</span>
         <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">{i.cat}</span>
+        {mode === "day" && (i.recent ?? 0) >= 3 && (
+          <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-700" title="최근 7일 중 화제였던 날 수">
+            7일 중 {i.recent}일 화제 · 지속
+          </span>
+        )}
+        {mode === "range" && i.days.length >= 3 && <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-700">{i.days.length}일 지속</span>}
         {i.rank && <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">네이버 랭킹 진입</span>}
         <span className="ml-auto text-sm tabular-nums text-slate-600">
           해외 <b className="text-slate-900">{i.sources.length}</b>개 매체 · 기사 {i.n}건
@@ -336,6 +372,8 @@ function IssueCard({ issue: i, mode, onPickDay }: { issue: Agg; mode: "day" | "r
           <span className="ml-2 rounded bg-slate-900 px-1.5 py-0.5 text-[11px] font-bold text-white">갭 {gapScore(i)}</span>
         </span>
       </div>
+
+      {desc && <p className="mt-1.5 text-sm text-slate-600">{desc}</p>}
 
       {mode === "range" && (
         <div className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
@@ -386,6 +424,20 @@ function IssueCard({ issue: i, mode, onPickDay }: { issue: Agg; mode: "day" | "r
         </div>
       </div>
     </article>
+  );
+}
+
+function IssueSection({ title, desc, empty, children }: { title: string; desc: string; empty: string; children: React.ReactNode[] }) {
+  return (
+    <section>
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="text-base font-bold text-slate-900">
+          {title} <span className="text-sm font-medium text-slate-400">{children.length}</span>
+        </h2>
+        <p className="text-xs text-slate-500">{desc}</p>
+      </div>
+      {children.length ? <div className="space-y-3">{children}</div> : <p className="rounded-xl border border-dashed border-slate-200 bg-white px-4 py-6 text-center text-sm text-slate-500">{empty}</p>}
+    </section>
   );
 }
 

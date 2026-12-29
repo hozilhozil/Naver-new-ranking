@@ -25,6 +25,7 @@ export type GlobalDay = {
   krCheckedAt: string;
   total: number; // 그날 수집한 해외 패션 기사 수
   issues: GlobalIssue[];
+  tv?: number; // 트렌드·소비 사전 반영 버전 (없으면 트렌드 수집 전 데이터)
 };
 
 export type GlobalMonth = Record<string, GlobalDay>;
