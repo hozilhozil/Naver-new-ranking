@@ -13,6 +13,7 @@ import {
 import { BRAND_GROUP_OF } from "@/lib/brands";
 import { useFashionArchive } from "@/lib/useFashionArchive";
 import { Notice, TabHeader } from "./ReportersTab";
+import { nextMonthOf, SendToPitchButton } from "@/lib/pitchPrefill";
 import AllTrends from "./AllTrends";
 
 const RANGES = [
@@ -163,12 +164,20 @@ export default function TrendsTab() {
                     {upcoming.map((u) => (
                       <li key={u.keyword + u.peakWeek} className="flex items-center gap-2 px-1 py-2 text-sm">
                         <span className={`w-16 shrink-0 rounded px-1.5 py-0.5 text-center text-[11px] font-bold ${u.inWeeks === 0 ? "bg-rose-600 text-white" : "bg-amber-100 text-amber-900"}`}>
-                          {u.inWeeks === 0 ? "이번 주" : `${u.inWeeks}주 뒤`}
+                          {u.inWeeks === 0 ? "이번 주" : `${u.inWeeks}주 뒤 배포`}
                         </span>
                         <span className="font-semibold">{u.keyword}</span>
                         <span className="ml-auto text-xs text-slate-500">
                           {u.startWeek}주차 랭킹 진입 → {u.peakWeek}주차 피크 · {u.years.join("·")}년 · 기사 {u.total}건
                         </span>
+                        <SendToPitchButton
+                          label="기획"
+                          prefill={{
+                            headline: u.keyword,
+                            memo: `[시즌 소재] ${u.keyword} — ${u.years.join("·")}년 반복, ${u.startWeek}주차 랭킹 진입 → ${u.peakWeek}주차 피크, 랭킹 기사 ${u.total}건`,
+                            release: nextMonthOf(),
+                          }}
+                        />
                       </li>
                     ))}
                   </ul>

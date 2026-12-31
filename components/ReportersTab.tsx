@@ -149,6 +149,7 @@ export default function ReportersTab() {
   return (
     <div>
       <TabHeader
+        storage={[{ kind: "local", what: "출입명단·연락 기록·메모" }]}
         title="A급 기자 찾기"
         desc="패션 랭킹 기사를 쓴 기자를 랭킹 진입 횟수·순위·매체 구독자 규모·최근 90일 활동·꾸준함·기획 코너 운영으로 점수화했습니다. 상위 10%가 A급, 다음 25%가 B급입니다."
       >
@@ -554,13 +555,39 @@ export function Notice({ tone, children }: { tone: "amber" | "red" | "slate"; ch
   return <div className={`mb-4 rounded-lg border px-4 py-3 text-sm ${cls}`}>{children}</div>;
 }
 
-export function TabHeader({ title, desc, children }: { title: string; desc: string; children?: React.ReactNode }) {
+/** 저장 위치 표시 — 모든 탭에서 같은 문구 */
+export type StorageKind = "local" | "shared" | "paid";
+const STORAGE_INFO: Record<StorageKind, { label: string; tip: string; cls: string }> = {
+  local: { label: "🔒 내 브라우저에만 저장", tip: "이 컴퓨터·이 브라우저에만 남습니다. 서버·공개 저장소에 올라가지 않으며, 다른 사람과 나누려면 내려받기로 전달하세요.", cls: "bg-slate-100 text-slate-700" },
+  shared: { label: "👥 팀 공유 저장", tip: "사이트 비밀번호를 아는 팀원 모두가 같은 내용을 봅니다 (Upstash 저장소).", cls: "bg-sky-50 text-sky-800" },
+  paid: { label: "💳 AI 작성은 유료", tip: "근거·추천 기자는 무료, AI 작성·다시 쓰기 버튼만 Claude API 비용이 듭니다. 사이트 비밀번호 + 기획 자료 암호가 있어야 실행됩니다.", cls: "bg-amber-50 text-amber-800" },
+};
+export function StorageNote({ kind, what }: { kind: StorageKind; what?: string }) {
+  const i = STORAGE_INFO[kind];
+  return (
+    <span title={i.tip} className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${i.cls}`}>
+      {what && <span className="opacity-70">{what}:</span>}
+      {i.label}
+    </span>
+  );
+}
+
+export function TabHeader({ title, desc, storage, children }: { title: string; desc: string; storage?: { kind: StorageKind; what?: string }[]; children?: React.ReactNode }) {
   return (
     <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="mx-auto max-w-[1600px] space-y-3 px-4 py-4 sm:px-6">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">{title}</h1>
-          <p className="mt-0.5 text-xs text-slate-500">{desc}</p>
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-1">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-xl font-bold tracking-tight">{title}</h1>
+            <p className="mt-0.5 text-xs text-slate-500">{desc}</p>
+          </div>
+          {storage && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {storage.map((x, i) => (
+                <StorageNote key={i} {...x} />
+              ))}
+            </div>
+          )}
         </div>
         {children}
       </div>

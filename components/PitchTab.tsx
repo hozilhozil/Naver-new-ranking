@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useReporters } from "./ReportersTab";
+import { StorageNote, useReporters } from "./ReportersTab";
 import { useLocalStore } from "@/lib/useFashionArchive";
 import { useBeatList } from "@/lib/beatList";
 import { ALL_PLAN_BRANDS, brandByName } from "@/lib/elandBrands";
@@ -11,10 +11,29 @@ import type { GlobalDay } from "@/lib/globalFormat";
 import { buildEvidence, DOC_SECTIONS, recommendReporters, topicKeywords, type Evidence, type PitchDoc, type PitchInput } from "@/lib/pitch";
 import { downloadPitchDocx } from "@/lib/pitchDocx";
 import { OUTCOME_PREFILL } from "./OutcomesTab";
+import { PITCH_PREFILL, type PitchPrefill } from "@/lib/pitchPrefill";
 
 const KEY_STORE = "naver-ranking:pitch-key";
 const DRAFT_STORE = "naver-ranking:pitch-draft";
-type Draft = { input: PitchInput; month: number; doc: PitchDoc | null; evidence: Evidence | null; at: string };
+type Draft = { input: PitchInput; month: number; year?: number; doc: PitchDoc | null; evidence: Evidence | null; at: string };
+
+/** 기본 배포 시점 = 다음 달 */
+function nextMonth() {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + 1);
+  return { year: d.getFullYear(), month: d.getMonth() + 1 };
+}
+const RELEASE_OPTIONS = (() => {
+  const out: { year: number; month: number }[] = [];
+  const d = new Date();
+  d.setDate(1);
+  for (let i = 0; i < 13; i++) {
+    out.push({ year: d.getFullYear(), month: d.getMonth() + 1 });
+    d.setMonth(d.getMonth() + 1);
+  }
+  return out;
+})();
 
 const box = "rounded-xl border border-slate-200 bg-white";
 const input = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
@@ -25,12 +44,42 @@ export default function PitchTab() {
   const [pass, setPass] = useLocalStore<string>(KEY_STORE, "");
   const [draft, setDraft] = useLocalStore<Draft>(DRAFT_STORE, {
     input: { brand: "스파오", headline: "", subtitle: "", memo: "" },
-    month: new Date().getMonth() + 1,
+    ...nextMonth(),
     doc: null,
     evidence: null,
     at: "",
   });
   const { input: inp, doc, evidence } = draft;
+  // 예전 초안(연도 없음)이거나 지난 달이면 다음 달로 맞춤
+  const releaseYear = draft.year ?? nextMonth().year;
+  useEffect(() => {
+    const n = nextMonth();
+    if (!draft.year || draft.year * 12 + draft.month < n.year * 12 + n.month - 1) setDraft((d) => ({ ...d, ...n }));
+    // 다른 탭에서 보낸 내용 채우기
+    const raw = localStorage.getItem(PITCH_PREFILL);
+    if (raw) {
+      localStorage.removeItem(PITCH_PREFILL);
+      try {
+        const p = JSON.parse(raw) as PitchPrefill;
+        setDraft((d) => ({
+          ...d,
+          input: {
+            brand: p.brand || d.input.brand,
+            headline: p.headline ?? "",
+            subtitle: p.subtitle ?? "",
+            memo: p.memo ?? "",
+          },
+          ...(p.release ? { year: +p.release.slice(0, 4), month: +p.release.slice(5, 7) } : {}),
+          doc: null,
+          evidence: null,
+          at: "",
+        }));
+        setSentFrom(true);
+      } catch {}
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const [sentFrom, setSentFrom] = useState(false);
   const setInp = (p: Partial<PitchInput>) => setDraft((d) => ({ ...d, input: { ...d.input, ...p } }));
 
   // 근거 데이터 (비용 없음)
@@ -85,6 +134,7 @@ export default function PitchTab() {
   }
   const payload = (ev: Evidence) => ({
     input: inp,
+    release: `${releaseYear}년 ${draft.month}월`,
     brandIntro: `이랜드월드가 전개하는 ${brandByName(inp.brand)?.desc ?? ""} ${inp.brand}${BRAND_PROFILE[inp.brand] ? ` (주 고객: ${BRAND_PROFILE[inp.brand].target}, 강점: ${BRAND_PROFILE[inp.brand].strength})` : ""}`,
     evidence: ev,
   });
@@ -123,9 +173,11 @@ export default function PitchTab() {
   return (
     <div className="mx-auto max-w-[1600px] space-y-4 px-4 py-5 sm:px-6">
       <div>
-        <h1 className="text-2xl font-bold">기획 자료 준비</h1>
+        <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
+          기획 자료 준비 <StorageNote kind="local" what="입력·초안" /> <StorageNote kind="paid" />
+        </h1>
         <p className="mt-1 text-sm text-slate-500">
-          브랜드와 헤드라인을 넣으면 사이트의 랭킹·트렌드·글로벌 이슈에서 근거를 모으고, Claude가 대문·면탑 기획 자료 초안을 씁니다. 근거 수집과 기자 추천은 무료, &lsquo;기획자료 작성&rsquo;과 &lsquo;다시 쓰기&rsquo;만 API 비용이 듭니다.
+          브랜드와 헤드라인을 넣으면 사이트의 랭킹·트렌드·글로벌 이슈에서 근거를 모으고, Claude가 대문·면탑 기획 자료 초안을 씁니다. 헤드라인을 쓰면 아래에 근거와 추천 기자가 바로 뜹니다(무료). 근거가 부실하면 헤드라인을 고친 뒤, 충분할 때만 &lsquo;AI 기획자료 작성&rsquo;(유료)을 누르세요.
         </p>
       </div>
 
@@ -139,10 +191,18 @@ export default function PitchTab() {
                 <option key={b.name}>{b.name}</option>
               ))}
             </select>
-            <select value={draft.month} onChange={(e) => setDraft((d) => ({ ...d, month: +e.target.value }))} className={`${input} max-w-[150px]`} title="과거 같은 달의 흐름을 근거로 씁니다">
-              {Array.from({ length: 12 }, (_, i) => (
-                <option key={i} value={i + 1}>
-                  배포 {i + 1}월
+            <select
+              value={`${releaseYear}-${draft.month}`}
+              onChange={(e) => {
+                const [y, m] = e.target.value.split("-").map(Number);
+                setDraft((d) => ({ ...d, year: y, month: m }));
+              }}
+              className={`${input} max-w-[190px]`}
+              title="배포 예정 시점 — 과거 같은 달의 흐름을 근거로 씁니다"
+            >
+              {[...RELEASE_OPTIONS, ...(RELEASE_OPTIONS.some((o) => o.year === releaseYear && o.month === draft.month) ? [] : [{ year: releaseYear, month: draft.month }])].map((o) => (
+                <option key={`${o.year}-${o.month}`} value={`${o.year}-${o.month}`}>
+                  배포 {o.year}년 {o.month}월
                 </option>
               ))}
             </select>
@@ -168,7 +228,7 @@ export default function PitchTab() {
             disabled={!!busy || loading}
             className="ml-auto rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
           >
-            {busy === "all" ? "작성 중… (20~40초)" : doc ? "처음부터 다시 작성" : "기획자료 작성"}
+            {busy === "all" ? "작성 중… (20~40초)" : doc ? "처음부터 다시 작성 (유료)" : "AI 기획자료 작성 (유료)"}
           </button>
         </div>
         {err && <p className="mt-2 text-sm text-rose-700">{err}</p>}
@@ -180,7 +240,21 @@ export default function PitchTab() {
         )}
       </div>
 
+      {sentFrom && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">다른 탭에서 보낸 내용으로 채웠습니다. 브랜드와 헤드라인을 다듬은 뒤 아래 근거를 확인하세요.</p>}
+
       {/* 근거 */}
+      {!ev && (
+        <p className={`${box} px-4 py-6 text-center text-sm text-slate-500`}>헤드라인을 쓰면 근거(트렌드·랭킹 기사·글로벌 이슈)와 추천 기자가 여기에 바로 뜹니다 — 무료</p>
+      )}
+      {ev && (
+        <p className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+          근거 미리보기 <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">무료</span>
+          <span className="text-xs font-normal text-slate-500">
+            트렌드 {ev.recentTrends.length + ev.seasonTrends.length} · 랭킹 기사 {ev.articles.length} · 글로벌 {ev.global.length} · 추천 기자 {recs.length}명
+            {ev.recentTrends.length + ev.seasonTrends.length + ev.articles.length + ev.global.length < 3 && <b className="ml-1 text-amber-700">— 근거가 적습니다. AI 작성 전에 헤드라인 키워드를 바꿔 보세요</b>}
+          </span>
+        </p>
+      )}
       {ev && (
         <div className="grid gap-3 md:grid-cols-3">
           <EvidenceBox title="같은 시기 트렌드" empty="키워드와 맞는 흐름이 없습니다">

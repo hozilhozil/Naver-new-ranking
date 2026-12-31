@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useLocalStore } from "@/lib/useFashionArchive";
+import { StorageNote } from "./ReportersTab";
 import { ALL_PLAN_BRANDS } from "@/lib/elandBrands";
 import { aidOf } from "@/lib/archiveFormat";
 import {
@@ -127,7 +128,9 @@ export default function OutcomesTab() {
     <div className="mx-auto max-w-[1600px] space-y-4 px-4 py-5 sm:px-6">
       <div className="flex flex-wrap items-end gap-3">
         <div>
-          <h1 className="text-2xl font-bold">성과 기록</h1>
+          <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold">
+            성과 기록 <StorageNote kind="shared" what="기록·목표" />
+          </h1>
           <p className="mt-1 text-sm text-slate-500">기획 → 피칭 → 게재 → 대문·면탑까지 팀이 함께 기록합니다. &lsquo;툴 활용&rsquo;과 &lsquo;기존 방식&rsquo;을 나눠 적으면 차이가 숫자로 나옵니다.</p>
         </div>
         <label className="ml-auto text-xs text-slate-500">
@@ -524,7 +527,13 @@ function GoalsPanel({ list, year, setYear, goals, onEdit }: { list: Outcome[]; y
           </div>
         ))}
       </div>
-      <MonthlyChart months={months} goals={goals} />
+      {months.some((m) => m.pitched || m.published) || GOAL_KEYS.some(({ key }) => goals.months[key].some(Boolean)) ? (
+        <MonthlyChart months={months} goals={goals} />
+      ) : (
+        <p className="mt-4 rounded-lg border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-500">
+          아직 {year}년 기록과 목표가 없습니다. &lsquo;새 기록&rsquo;으로 첫 피칭을 남기거나 &lsquo;목표 수정&rsquo;에서 월별 목표를 넣으면 월별 그래프가 그려집니다.
+        </p>
+      )}
     </div>
   );
 }
@@ -547,7 +556,7 @@ function Progress({ label, value, goal }: { label: string; value: number; goal: 
 
 /** 월별 막대: 대문 / 면탑 / 그 외 게재를 나란히, 피칭은 연한 막대, 월 목표(대문+면탑)는 점선 */
 function MonthlyChart({ months, goals }: { months: ReturnType<typeof monthly>; goals: Goals }) {
-  const W = 1400, H = 230, L = 30, B = 24, T = 10;
+  const W = 1400, H = 230, L = 30, B = 24, T = 20;
   const goalOf = (i: number) => goals.months.daemun[i] + goals.months.myeontap[i];
   const goalLine = Math.max(0, ...months.map((_, i) => goalOf(i)));
   const max = Math.max(4, goalLine, ...goals.months.published, ...months.map((m) => Math.max(m.pitched, m.published)));
@@ -587,7 +596,9 @@ function MonthlyChart({ months, goals }: { months: ReturnType<typeof monthly>; g
             {goalOf(i) > 0 && (
               <>
                 <line x1={L + i * cw + 3} x2={L + (i + 1) * cw - 3} y1={y(goalOf(i))} y2={y(goalOf(i))} stroke="#fb7185" strokeWidth={1.5} strokeDasharray="5 4" />
-                <text x={L + (i + 1) * cw - 4} y={y(goalOf(i)) - 3} fontSize="10" textAnchor="end" fill="#e11d48">목표 {goalOf(i)}</text>
+                {(i === 0 || goalOf(i) !== goalOf(i - 1)) && (
+                  <text x={L + i * cw + 5} y={y(goalOf(i)) - 4} fontSize="10" fill="#e11d48">목표 {goalOf(i)}</text>
+                )}
               </>
             )}
           </g>

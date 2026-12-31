@@ -61,6 +61,7 @@ type Body = {
   section?: string;
   input?: { brand: string; headline: string; subtitle?: string; memo?: string };
   brandIntro?: string;
+  release?: string; // 배포 예정 (예: 2027년 2월)
   evidence?: unknown;
   doc?: Record<string, unknown>;
   template?: string;
@@ -71,6 +72,7 @@ function userPrompt(b: Body) {
   return [
     `[브랜드] ${i.brand}${b.brandIntro ? ` — ${b.brandIntro}` : ""}`,
     `[헤드라인] ${i.headline}`,
+    b.release ? `[배포 예정] ${b.release} — 이 시점에 맞는 계절감·시의성으로 쓴다` : "",
     i.subtitle ? `[부제 초안] ${i.subtitle}` : "",
     i.memo ? `[내부 자료 메모 — 이 내용의 수치·사실은 근거로 써도 됨]\n${i.memo}` : "",
     b.template ? `[양식·톤 참고 자료]\n${b.template}` : "",

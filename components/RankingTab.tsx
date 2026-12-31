@@ -152,6 +152,9 @@ export default function RankingTab() {
     if (view === "range" && topic === "all") setTopic("fashion");
   }, [view, topic]);
 
+  // 불러오는 중에는 칩 옆 숫자를 0 대신 비워 둠
+  const dataReady = view === "range" ? !!items : !!ranking;
+
   /* ---------- 카드 보기(실시간·날짜별) 필터 ---------- */
   const q = query.trim().toLowerCase();
   const pressPass = useCallback(
@@ -475,7 +478,7 @@ export default function RankingTab() {
               {(["pos", "neg", "neu"] as const).map((t) => (
                 <button key={t} className={chip(tone === t)} onClick={() => setTone(tone === t ? "all" : t)}>
                   <span className={`mr-1 inline-block h-2 w-2 rounded-full ${TONE_DOT[t]}`} />
-                  {TONE_LABEL[t]} <span className="opacity-60">{keywords.toneCounts[t]}</span>
+                  {TONE_LABEL[t]} {dataReady && <span className="opacity-60">{keywords.toneCounts[t]}</span>}
                 </button>
               ))}
             </div>
@@ -494,7 +497,7 @@ export default function RankingTab() {
               {(["전체", ...CATEGORIES] as const).map((c) =>
                 view !== "range" && c !== "전체" && !counts[c] ? null : (
                   <button key={c} onClick={() => setCategory(c)} className={chip(category === c)}>
-                    {c} {view !== "range" && <span className="opacity-60">{counts[c] ?? 0}</span>}
+                    {c} {view !== "range" && dataReady && <span className="opacity-60">{counts[c] ?? 0}</span>}
                   </button>
                 )
               )}

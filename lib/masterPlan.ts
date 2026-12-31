@@ -8,7 +8,7 @@
 import type { GlobalDay } from "./globalFormat";
 import { gapLevel } from "./globalFormat";
 import { ENTITY_BY_ID } from "./globalEntities";
-import { eventsInWeek, reportersForKeywords, weekMonday, weekMonth, weeksInYear, type Reporter, type SeasonKeyword } from "./insights";
+import { eventsInWeek, reportersForKeywords, weekMonday, weekMonth, weekRangeLabel, weeksInYear, type Reporter, type SeasonKeyword } from "./insights";
 import { ALL_PLAN_BRANDS, brandByName, brandsForGlobal, brandsForKeyword, CORPORATE, type ElandBrand } from "./elandBrands";
 import { BRAND_GROUP_OF } from "./brands";
 import { fieldOf } from "./trendPhrases";
@@ -471,7 +471,7 @@ export function generateMonth(
       rows.push(
         pick({
           month, week: s.pitchWeek, brand: b.name, kind: "기획기사", type, source: "시즌 키워드", keyword: s.keyword,
-          evidence: `${s.years.join("·")}년 반복 · ${s.startWeek}주차 랭킹 진입 → ${s.peakWeek}주차 피크 · 랭킹 기사 ${s.total}건`,
+          evidence: `${s.years.join("·")}년 반복 · ${s.startWeek}주차 랭킹 진입 → ${s.peakWeek}주차(${weekRangeLabel(PLAN_YEAR, s.peakWeek)}) 피크 · 랭킹 기사 ${s.total}건`,
           ...writeDraft({ kind: "기획기사", type, brand: b, keyword: s.keyword, month, source: "시즌 키워드" }),
         })
       );

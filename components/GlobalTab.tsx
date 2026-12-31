@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ENTITY_BY_ID, GLOBAL_CATS, TREND_CAT } from "@/lib/globalEntities";
+import { nextMonthOf, SendToPitchButton } from "@/lib/pitchPrefill";
 import {
   GAP_LABEL,
   GLOBAL_START,
@@ -371,6 +372,16 @@ function IssueCard({ issue: i, mode, onPickDay }: { issue: Agg; mode: "day" | "r
           국내 <b className={lv === "none" ? "text-rose-600" : "text-slate-900"}>{i.kr < 0 ? "?" : i.kr}</b>건
           <span className="ml-2 rounded bg-slate-900 px-1.5 py-0.5 text-[11px] font-bold text-white">갭 {gapScore(i)}</span>
         </span>
+        <SendToPitchButton
+          prefill={{
+            headline: `해외에서 뜨는 '${i.name}'`,
+            memo: [
+              `[글로벌 이슈] ${i.name} (${i.en}) · 해외 ${i.sources.length}개 매체 · 국내 ${i.kr < 0 ? "확인 실패" : `${i.kr}건`}${desc ? ` · ${desc}` : ""}`,
+              ...i.heads.slice(0, 3).map((h) => `- ${h[0]}${h[1] ? ` (${h[1]})` : ""}`),
+            ].join("\n"),
+            release: nextMonthOf(),
+          }}
+        />
       </div>
 
       {desc && <p className="mt-1.5 text-sm text-slate-600">{desc}</p>}

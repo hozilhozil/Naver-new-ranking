@@ -13,14 +13,14 @@ import { useLocalStore } from "@/lib/useFashionArchive";
 import { BEAT_KEY, BEAT_STALE_DAYS, daysSince, type BeatState } from "@/lib/beatList";
 
 const TABS = [
-  { id: "ranking", label: "랭킹", desc: "오늘·날짜별·기간별 랭킹" },
-  { id: "trends", label: "트렌드 리포트", desc: "급상승·점유율·앵글" },
-  { id: "global", label: "글로벌 이슈 갭", desc: "해외에선 화제, 국내엔 덜 알려진 패션 이슈" },
-  { id: "planner", label: "2027 주차 플래너", desc: "시즌 키워드·배포 시점·계획" },
-  { id: "reporters", label: "A급 기자 찾기", desc: "기자 점수·프로필·연락 기록" },
-  { id: "master", label: "2027 월별 마스터플랜", desc: "월별 브랜드 × 주제 × 소재 × 기자, 엑셀 내려받기" },
-  { id: "outcomes", label: "성과 기록", desc: "기획 → 피칭 → 게재 → 대문·면탑, 툴 활용 vs 기존 방식 비교 (팀 공유)" },
-  { id: "pitch", label: "기획 자료 준비", desc: "브랜드·헤드라인 → 근거 수집·AI 기획자료·추천 기자·워드 저장" },
+  { id: "ranking", group: "보기", label: "랭킹", desc: "오늘·날짜별·기간별 랭킹" },
+  { id: "trends", group: "보기", label: "트렌드 리포트", desc: "급상승·점유율·앵글" },
+  { id: "global", group: "보기", label: "글로벌 이슈 갭", desc: "해외에선 화제, 국내엔 덜 알려진 패션 이슈" },
+  { id: "planner", group: "짜기", label: "2027 주차 플래너", desc: "시즌 키워드·배포 시점·계획" },
+  { id: "master", group: "짜기", label: "2027 월별 마스터플랜", desc: "월별 브랜드 × 주제 × 소재 × 기자, 엑셀 내려받기" },
+  { id: "reporters", group: "짜기", label: "A급 기자 찾기", desc: "기자 점수·프로필·연락 기록" },
+  { id: "pitch", group: "짜기", label: "기획 자료 준비", desc: "근거·추천 기자(무료) → AI 기획자료(유료)" },
+  { id: "outcomes", group: "남기기", label: "성과 기록", desc: "기획 → 피칭 → 게재 → 대문·면탑 (팀 공유)" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -53,9 +53,12 @@ export default function Home() {
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5 sm:px-6">
           <span className="text-sm font-bold tracking-tight">패션 홍보 랭킹 보드</span>
           <div className="flex flex-wrap gap-1">
-            {TABS.map((t) => (
+            {TABS.map((t, i) => (
+              <span key={t.id} className="flex items-center gap-1">
+              {(i === 0 || TABS[i - 1].group !== t.group) && (
+                <span className={`select-none text-[10px] font-semibold tracking-wider text-slate-500 ${i ? "ml-2 border-l border-slate-700 pl-3" : ""}`}>{t.group}</span>
+              )}
               <button
-                key={t.id}
                 onClick={() => go(t.id)}
                 title={t.desc}
                 className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
@@ -67,6 +70,7 @@ export default function Home() {
                   <span title="출입기자 명단을 최신 엑셀로 바꿀 때가 됐습니다" className="ml-1.5 inline-block h-2 w-2 rounded-full bg-rose-500 align-middle" />
                 )}
               </button>
+              </span>
             ))}
           </div>
           <span className="ml-auto hidden text-xs text-slate-400 md:inline">{TABS.find((t) => t.id === tab)?.desc}</span>

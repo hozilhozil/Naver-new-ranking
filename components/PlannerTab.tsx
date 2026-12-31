@@ -12,6 +12,7 @@ import {
   type SeasonKeyword,
 } from "@/lib/insights";
 import { downloadCsv, parseCsv, useLocalStore } from "@/lib/useFashionArchive";
+import { SendToPitchButton } from "@/lib/pitchPrefill";
 import { GradeBadge, Notice, ReporterDrawer, TabHeader, useReporters } from "./ReportersTab";
 
 const PLAN_YEAR = 2027;
@@ -87,7 +88,7 @@ export default function PlannerTab() {
         weekRangeLabel(PLAN_YEAR, w),
         eventsInWeek(PLAN_YEAR, w).map((e) => e.name).join(", "),
         peakTop(w).map((s) => s.keyword).join(", "),
-        pitchTop(w).map((s) => `${s.keyword}(→${s.peakWeek}주 피크)`).join(", "),
+        pitchTop(w).map((s) => `${s.keyword}(${s.peakWeek}주차 ${weekRangeLabel(PLAN_YEAR, s.peakWeek)} 피크)`).join(", "),
         plan[w]?.topic ?? "",
         plan[w]?.brand ?? "",
         plan[w]?.owner ?? "",
@@ -120,6 +121,7 @@ export default function PlannerTab() {
   return (
     <div>
       <TabHeader
+        storage={[{ kind: "local", what: "주차 계획" }]}
         title="2027 주차별 알리기 플래너"
         desc={`${pastYears.length ? pastYears.join("·") + "년" : "저장된"} 같은 주차의 패션 랭킹 기사를 겹쳐 보고, 해마다 반복된 '시즌 키워드'와 미리 배포할 시점을 2027년 주차에 맞춰 보여 줍니다.`}
       >
@@ -162,9 +164,8 @@ export default function PlannerTab() {
         </div>
         <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
           <span className="flex items-center gap-1"><span className="rounded bg-emerald-600 px-1 font-bold text-white">피크</span> 과거 이 주에 랭킹 기사가 가장 많았던 키워드</span>
-          <span className="flex items-center gap-1"><span className="rounded bg-amber-100 px-1 font-bold text-amber-800">미리 배포</span> 몇 주 뒤 뜨는 키워드 — 이 주에 자료를 내야 시즌 초반을 선점</span>
+          <span className="flex items-center gap-1"><span className="rounded bg-amber-100 px-1 font-bold text-amber-800">미리 배포</span> 뒤 주차에 피크가 오는 키워드 — 표시된 주차(날짜)에 기사가 가장 많았으므로 이 주에 자료를 내야 시즌 초반을 선점</span>
           <span>×3 = 3개 연도 모두 반복</span>
-          <span>· 계획은 이 브라우저에 자동 저장 (공유하려면 CSV로 내려받기)</span>
         </div>
       </TabHeader>
 
@@ -219,6 +220,23 @@ export default function PlannerTab() {
                       <td className="px-3 py-3">
                         <div className="font-bold">{w}주차</div>
                         <div className="text-xs tabular-nums text-slate-500">{weekRangeLabel(PLAN_YEAR, w)}</div>
+                        {(plan[w]?.topic || peakTop(w).length > 0 || pitchTop(w).length > 0) && (
+                          <SendToPitchButton
+                            label="기획자료로"
+                            className="mt-1.5"
+                            prefill={{
+                              brand: plan[w]?.brand || undefined,
+                              headline: plan[w]?.topic || (pitchTop(w)[0] ?? peakTop(w)[0])?.keyword || "",
+                              memo: [
+                                `[${PLAN_YEAR} ${w}주차 ${weekRangeLabel(PLAN_YEAR, w)}] ${ev.map((e) => e.name).join(", ")}`,
+                                peakTop(w).length ? `이 주 피크 키워드: ${peakTop(w).map((s) => s.keyword).join(", ")}` : "",
+                                pitchTop(w).length ? `미리 배포할 소재: ${pitchTop(w).map((s) => `${s.keyword}(${s.peakWeek}주차 ${weekRangeLabel(PLAN_YEAR, s.peakWeek)} 피크)`).join(", ")}` : "",
+                                plan[w]?.memo ? `계획 메모: ${plan[w]?.memo}` : "",
+                              ].filter(Boolean).join("\n"),
+                              release: `${PLAN_YEAR}-${String(weekMonth(PLAN_YEAR, w)).padStart(2, "0")}`,
+                            }}
+                          />
+                        )}
                         {ev.map((e) => (
                           <span key={e.name} className="mt-1 mr-1 inline-block rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-medium text-violet-800">
                             {e.name}
@@ -263,7 +281,7 @@ export default function PlannerTab() {
                           <div className="mt-1.5 flex flex-wrap gap-1">
                             {pitchTop(w).map((s) => (
                               <span key={`b${s.keyword}`} className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900" title={`${s.startWeek}주차부터 랭킹 진입, ${s.peakWeek}주차 피크`}>
-                                미리 배포: {s.keyword} <span className="opacity-60">→{s.peakWeek}주 피크</span>
+                                미리 배포: {s.keyword} <span className="opacity-60">→ {s.peakWeek}주차({weekRangeLabel(PLAN_YEAR, s.peakWeek)}) 피크</span>
                               </span>
                             ))}
                           </div>
