@@ -89,7 +89,12 @@ async function rankingTitles(date: string): Promise<string[]> {
 async function checkKorea(issue: GlobalIssue, date: string, ranked: string[]) {
   const e = ENTITY_BY_ID.get(issue.id);
   if (!e) return;
-  const items = await searchNews(rangeQuery(krQuery(e), addDays(date, -1), addDays(date, 3)), "korea");
+  let items = await searchNews(rangeQuery(krQuery(e), addDays(date, -1), addDays(date, 3)), "korea");
+  // 트렌드 키워드는 검색 결과가 넓게 섞이므로, 제목에 국내 표현이 실제로 들어간 기사만 셈 (띄어쓰기 무시)
+  if (e.cat === TREND_CAT) {
+    const terms = e.ko.map((k) => k.replace(/\s+/g, "").toLowerCase());
+    items = items.filter((it) => terms.some((t) => it.title.replace(/\s+/g, "").toLowerCase().includes(t)));
+  }
   issue.kr = items.length;
   issue.krHeads = items.slice(0, 3).map(head);
   const names = [...e.ko, ...e.en.filter((x) => x.length >= 4)].map((x) => x.toLowerCase());

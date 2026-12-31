@@ -200,7 +200,7 @@ function TRENDS(): GlobalEntity[] {
     T(["메리제인"], ["mary janes", "mary jane shoes", "mary-janes"], "끈 달린 둥근 코 구두"),
     T(["젤리슈즈", "젤리 슈즈"], ["jelly shoes", "jelly sandals"], "말랑한 PVC 소재 신발"),
     T(["스웨이드 트렌드"], ["suede trend", "suede season", "suede jacket"], "스웨이드 소재 재유행"),
-    T(["버터옐로", "버터 옐로", "버터옐로우", "올해의 컬러"], ["butter yellow", "color of the year", "colour of the year", "mocha mousse"], "시즌을 대표하는 유행 컬러"),
+    T(["버터옐로", "버터 옐로", "버터옐로우", "모카 무스"], ["butter yellow", "color of the year", "colour of the year", "mocha mousse"], "시즌을 대표하는 유행 컬러"),
     T(["레오파드 패턴", "호피"], ["leopard print", "animal print trend"], "레오파드·애니멀 프린트 유행"),
     T(["스트리트 스타일"], ["street style"], "패션위크·도시 거리 착장이 화제가 되는 흐름"),
     T(["틱톡 패션", "바이럴 패션"], ["TikTok trend", "TikTok-viral", "viral on TikTok", "TikTok viral"], "틱톡에서 퍼진 패션 아이템·스타일"),
