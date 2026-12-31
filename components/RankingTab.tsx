@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Article, PressRanking, RankingResponse } from "@/lib/naver";
 import type { TopicItem } from "@/lib/archiveFormat";
 import { CATEGORIES, categoryOf, type Category } from "@/lib/pressCategories";
@@ -69,6 +69,7 @@ export default function RankingTab() {
   const [tone, setTone] = useState<Tone | "all">("all"); // 논조 필터
   const [category, setCategory] = useState<Category | "전체">("전체");
   const [onlyOver1M, setOnlyOver1M] = useState(true);
+  const [searchBody, setSearchBody] = useState(true); // 검색어를 기사 본문에서도 찾기
 
   /* 아카이브 날짜 범위 */
   const [archive, setArchive] = useState<{ first: string | null; last: string | null; dates: string[] } | null>(null);
@@ -184,6 +185,25 @@ export default function RankingTab() {
     [analyze, brand, tone]
   );
 
+  // 본문 검색 대상: 다른 조건은 통과했지만 제목·언론사명에 검색어가 없는 기사
+  const liveBodyTargets = useMemo(() => {
+    if (view === "range" || !q || q.length < 2) return [];
+    return basePresses
+      .filter((p) => (category === "전체" || categoryOf(p.pressCode) === category) && !p.pressName.toLowerCase().includes(q))
+      .flatMap((p) => p.articles)
+      .filter((a) => (topic === "all" || matchTopic(a.title, topic)) && !a.title.toLowerCase().includes(q) && brandTonePass(a.title))
+      .map((a) => a.url);
+  }, [view, basePresses, category, q, topic, brandTonePass]);
+  const rangeBodyTargets = useMemo(() => {
+    if (view !== "range" || !q || q.length < 2) return [];
+    return [...new Set(
+      (items ?? [])
+        .filter((it) => pressPass(it.pressName, it.pressCode) && !it.pressName.toLowerCase().includes(q) && !it.title.toLowerCase().includes(q) && brandTonePass(it.title))
+        .map((it) => it.url)
+    )];
+  }, [view, items, q, pressPass, brandTonePass]);
+  const body = useBodySearch(searchBody ? query.trim() : "", view === "range" ? rangeBodyTargets : liveBodyTargets);
+
   const cards = useMemo(() => {
     return [...basePresses]
       .filter((p) => category === "전체" || categoryOf(p.pressCode) === category)
@@ -192,14 +212,14 @@ export default function RankingTab() {
         const articles = p.articles.filter(
           (a) =>
             (topic === "all" || matchTopic(a.title, topic)) &&
-            (!q || nameHit || a.title.toLowerCase().includes(q)) &&
+            (!q || nameHit || a.title.toLowerCase().includes(q) || !!body.hits[a.url]) &&
             brandTonePass(a.title)
         );
         return { ...p, articles };
       })
       .filter((p) => p.articles.length > 0)
       .sort((a, b) => a.pressName.localeCompare(b.pressName, "ko"));
-  }, [basePresses, category, q, topic, brandTonePass]);
+  }, [basePresses, category, q, topic, brandTonePass, body.hits]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { 전체: basePresses.length };
@@ -216,10 +236,10 @@ export default function RankingTab() {
       (items ?? []).filter(
         (it) =>
           pressPass(it.pressName, it.pressCode) &&
-          (!q || it.pressName.toLowerCase().includes(q) || it.title.toLowerCase().includes(q)) &&
+          (!q || it.pressName.toLowerCase().includes(q) || it.title.toLowerCase().includes(q) || !!body.hits[it.url]) &&
           brandTonePass(it.title)
       ),
-    [items, pressPass, q, brandTonePass]
+    [items, pressPass, q, brandTonePass, body.hits]
   );
 
   const groups = useMemo(() => {
@@ -378,9 +398,13 @@ export default function RankingTab() {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="언론사·제목 검색"
+                placeholder={searchBody ? "언론사·제목·본문 검색" : "언론사·제목 검색"}
                 className="w-48 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
               />
+              <label className="flex cursor-pointer items-center gap-1.5 text-sm text-slate-600" title="검색어가 제목에 없어도 기사 본문에 있으면 보여 줍니다">
+                <input type="checkbox" checked={searchBody} onChange={(e) => setSearchBody(e.target.checked)} className="h-4 w-4 accent-emerald-600" />
+                본문 포함
+              </label>
               {view === "live" && (
                 <button
                   onClick={() => loadLive(true)}
@@ -501,8 +525,25 @@ export default function RankingTab() {
           <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">불러오지 못했습니다: {error}</div>
         )}
 
+        {searchBody && q.length >= 2 && (body.running || body.total > 0) && (
+          <p className="mb-3 flex flex-wrap items-center gap-x-2 text-sm text-slate-600">
+            {body.running ? (
+              <>
+                <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
+                기사 본문에서 &lsquo;{query.trim()}&rsquo; 찾는 중 {body.done}/{body.total}
+              </>
+            ) : (
+              <>
+                본문 검색: 제목에 없는 기사 {body.total}건 중 <b>{Object.keys(body.hits).length}건</b>의 본문에 &lsquo;{query.trim()}&rsquo;이(가) 있습니다
+              </>
+            )}
+            {body.capped && <span className="text-slate-400">· 기사가 많아 최근 {BODY_MAX}건만 확인</span>}
+            {body.failed > 0 && <span className="text-amber-600">· {body.failed}건은 본문을 읽지 못함</span>}
+          </p>
+        )}
+
         {view === "range" ? (
-          <RangeView loading={loading} groups={groups} total={rangeItems.length} pressCount={rangePressCount} topicLabel={topicLabel} />
+          <RangeView hits={body.hits} q={query.trim()} loading={loading} groups={groups} total={rangeItems.length} pressCount={rangePressCount} topicLabel={topicLabel} />
         ) : loading && !ranking ? (
           <SkeletonGrid />
         ) : ranking && cards.length === 0 ? (
@@ -518,7 +559,7 @@ export default function RankingTab() {
             )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
               {cards.map((p) => (
-                <PressCard key={p.pressCode} press={p} />
+                <PressCard key={p.pressCode} press={p} hits={body.hits} q={query.trim()} />
               ))}
             </div>
           </>
@@ -560,7 +601,11 @@ function RangeView({
   total,
   pressCount,
   topicLabel,
+  hits,
+  q,
 }: {
+  hits: Record<string, string>;
+  q: string;
   loading: boolean;
   groups: { key: string; label: string; items: TopicItem[] }[];
   total: number;
@@ -608,9 +653,12 @@ function RangeView({
                       >
                         {it.rank}위
                       </span>
-                      <span className="text-sm leading-snug text-slate-700 group-hover:text-slate-950 group-hover:underline">
-                        <ToneMark title={it.title} />
-                        {it.title}
+                      <span className="min-w-0">
+                        <span className="text-sm leading-snug text-slate-700 group-hover:text-slate-950 group-hover:underline">
+                          <ToneMark title={it.title} />
+                          {it.title}
+                        </span>
+                        {hits[it.url] && <BodySnippet text={hits[it.url]} q={q} />}
                       </span>
                     </a>
                   </li>
@@ -789,7 +837,7 @@ function RankPanel({
 }
 
 /* ---------------- 언론사 카드 ---------------- */
-function PressCard({ press }: { press: PressRanking & { articles: Article[] } }) {
+function PressCard({ press, hits, q }: { press: PressRanking & { articles: Article[] }; hits: Record<string, string>; q: string }) {
   const sub = subscriberLabel(press.pressName);
   return (
     <section className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -819,9 +867,12 @@ function PressCard({ press }: { press: PressRanking & { articles: Article[] } })
               <span className={`w-5 shrink-0 text-right text-sm font-bold tabular-nums ${a.rank <= 3 ? "text-emerald-600" : "text-slate-400"}`}>
                 {a.rank}
               </span>
-              <span className="line-clamp-2 text-sm leading-snug text-slate-700 group-hover:text-slate-950 group-hover:underline">
-                <ToneMark title={a.title} />
-                {a.title}
+              <span className="min-w-0">
+                <span className="line-clamp-2 text-sm leading-snug text-slate-700 group-hover:text-slate-950 group-hover:underline">
+                  <ToneMark title={a.title} />
+                  {a.title}
+                </span>
+                {hits[a.url] && <BodySnippet text={hits[a.url]} q={q} />}
               </span>
             </a>
           </li>
@@ -834,5 +885,66 @@ function PressCard({ press }: { press: PressRanking & { articles: Article[] } })
         </p>
       )}
     </section>
+  );
+}
+
+/* ---------------- 본문 검색 ---------------- */
+const BODY_MAX = 800; // 한 번에 본문을 확인할 최대 기사 수
+const BODY_BATCH = 100;
+
+/** 검색어가 바뀌면 잠시 기다렸다가 대상 기사들의 본문을 나눠서 확인 (서버가 7일간 본문을 보관해 두 번째부터는 빠름) */
+function useBodySearch(q: string, targets: string[]) {
+  const [state, setState] = useState({ hits: {} as Record<string, string>, done: 0, total: 0, failed: 0, running: false, capped: false });
+  const run = useRef(0);
+  const key = targets.join("|");
+  useEffect(() => {
+    const id = ++run.current;
+    if (q.length < 2 || !targets.length) {
+      setState({ hits: {}, done: 0, total: 0, failed: 0, running: false, capped: false });
+      return;
+    }
+    const list = targets.slice(0, BODY_MAX);
+    const capped = targets.length > BODY_MAX;
+    setState({ hits: {}, done: 0, total: list.length, failed: 0, running: true, capped });
+    const timer = setTimeout(async () => {
+      const batches: string[][] = [];
+      for (let i = 0; i < list.length; i += BODY_BATCH) batches.push(list.slice(i, i + BODY_BATCH));
+      let next = 0;
+      const worker = async () => {
+        while (next < batches.length && run.current === id) {
+          const urls = batches[next++];
+          try {
+            const res = await fetch("/api/article-text", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ q, urls }) });
+            const j = (await res.json()) as { hits?: Record<string, string>; failed?: number };
+            if (run.current !== id) return;
+            setState((s) => ({ ...s, hits: { ...s.hits, ...(j.hits ?? {}) }, done: s.done + urls.length, failed: s.failed + (res.ok ? j.failed ?? 0 : urls.length) }));
+          } catch {
+            if (run.current !== id) return;
+            setState((s) => ({ ...s, done: s.done + urls.length, failed: s.failed + urls.length }));
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      if (run.current === id) setState((s) => ({ ...s, running: false }));
+    }, 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, key]);
+  return state;
+}
+
+function BodySnippet({ text, q }: { text: string; q: string }) {
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  return (
+    <span className="mt-0.5 block text-xs leading-snug text-slate-500">
+      <span className="mr-1 rounded bg-amber-50 px-1 text-[10px] font-medium text-amber-700">본문</span>
+      {i < 0 ? text : (
+        <>
+          {text.slice(0, i)}
+          <mark className="rounded bg-amber-100 px-0.5 text-slate-800">{text.slice(i, i + q.length)}</mark>
+          {text.slice(i + q.length)}
+        </>
+      )}
+    </span>
   );
 }
