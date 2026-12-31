@@ -1,6 +1,7 @@
 // '기획 자료 준비' — 브랜드·헤드라인으로 근거(트렌드·랭킹·글로벌 이슈)를 모으고, 피칭할 기자를 고르는 계산.
 // 여기 있는 계산은 모두 브라우저에서 돌아가고 비용이 들지 않습니다. 문장 작성(AI)은 /api/pitch 에서만 합니다.
 
+import { isRiskWord, riskWordsIn } from "./textClean";
 import { tokenize } from "./keywords";
 import type { Enriched, Reporter } from "./insights";
 import type { TrendPhrase, TrendWeek } from "./trendPhrases";
@@ -16,7 +17,7 @@ import { matchBeat, type BeatIndex } from "./beatList";
 export type PitchInput = { brand: string; headline: string; subtitle: string; memo: string };
 
 export type EvidenceTrend = { phrase: string; signal?: string; field: string; when: string; articles: number; presses: number; sample: string };
-export type EvidenceArticle = { date: string; press: string; rank: number; title: string; url: string; eland: boolean };
+export type EvidenceArticle = { date: string; press: string; rank: number; title: string; url: string; eland: boolean; risk?: string[] /* 논란·사고 단어 — 긍정 근거로 쓰지 말 것 */ };
 export type EvidenceGlobal = { date: string; name: string; sources: number; gap: string; head: string };
 export type Evidence = {
   keywords: string[];
@@ -58,7 +59,7 @@ const BRAND_WORDS = new Set(ALL_PLAN_BRANDS.map((b) => b.name).concat(["이랜�
 export function topicKeywords(headline: string, subtitle = ""): string[] {
   const out: string[] = [];
   for (const t of [...tokenize(headline), ...tokenize(subtitle)]) {
-    if (BRAND_WORDS.has(t) || GENERIC.has(t) || t.length < 2 || /다$/.test(t) || out.includes(t)) continue;
+    if (BRAND_WORDS.has(t) || GENERIC.has(t) || isRiskWord(t) || t.length < 2 || /다$/.test(t) || out.includes(t)) continue;
     out.push(t);
   }
   return out.slice(0, 8);
@@ -122,7 +123,7 @@ export function buildEvidence(opts: {
     .filter((x) => x.m > 0)
     .sort((a, b) => b.m - a.m || (a.r.date < b.r.date ? 1 : -1) || a.r.rank - b.r.rank)
     .slice(0, 10)
-    .map(({ r }) => ({ date: r.date, press: r.pressName, rank: r.rank, title: r.title, url: r.url, eland: r.brands?.some((b) => BRAND_WORDS.has(b)) ?? false }));
+    .map(({ r }) => ({ date: r.date, press: r.pressName, rank: r.rank, title: r.title, url: r.url, eland: r.brands?.some((b) => BRAND_WORDS.has(b)) ?? false, ...(riskWordsIn(r.title).length ? { risk: riskWordsIn(r.title) } : {}) }));
 
   // 해외 이슈: 이름·기사 제목에 키워드
   const global: EvidenceGlobal[] = [];

@@ -267,6 +267,7 @@ export default function PitchTab() {
           <EvidenceBox title="비슷한 패션 랭킹 기사" empty="같은 키워드로 랭킹에 오른 기사가 없습니다 — 새로운 소재입니다">
             {ev.articles.slice(0, 7).map((a, i) => (
               <li key={i}>
+                {a.risk && <span title={`논란·사고 기사(${a.risk.join(", ")}) — 긍정 근거로 쓰지 마세요`} className="mr-1 rounded bg-rose-50 px-1 text-[10px] font-semibold text-rose-700">리스크</span>}
                 <a href={a.url} target="_blank" rel="noreferrer" className="hover:underline">{a.title}</a> <span className="text-slate-400">{a.date.slice(2).replaceAll("-", ".")} {a.press} {a.rank}위</span>
               </li>
             ))}

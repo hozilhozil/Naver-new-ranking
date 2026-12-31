@@ -169,9 +169,9 @@ function TRENDS(): GlobalEntity[] {
   const T = (ko: string[], en: string[], desc: string, notEn?: string[]) => ({ ...E(TREND_CAT, ko, en, notEn), id: `trend-${E(TREND_CAT, ko, en).id}`, desc });
   return [
     // 소비 방식
-    T(["듀프", "스테이터스 듀프"], ["status dupe", "status dupes", "dupe", "dupes", "dupe culture"], "명품·인기템과 닮은 저가 대체품을 당당하게 사고 자랑하는 소비"),
+    T(["듀프", "스테이터스 듀프", "저렴이", "대체템"], ["status dupe", "status dupes", "dupe", "dupes", "dupe culture"], "명품·인기템과 닮은 저가 대체품을 당당하게 사고 자랑하는 소비"),
     T(["코스트 퍼 웨어", "착용당 비용"], ["cost per wear", "cost-per-wear"], "옷값을 입는 횟수로 나눠 따지는 소비 — 비싸도 오래 입으면 이득"),
-    T(["콰이어트 럭셔리", "조용한 럭셔리"], ["quiet luxury", "stealth wealth"], "로고 없이 소재·핏으로 고급스러움을 드러내는 스타일"),
+    T(["콰이어트 럭셔리", "조용한 럭셔리", "콰이엇 럭셔리"], ["quiet luxury", "stealth wealth"], "로고 없이 소재·핏으로 고급스러움을 드러내는 스타일"),
     T(["올드머니"], ["old money aesthetic", "old money style", "old-money", "old money"], "대대로 부유한 집안 같은 단정·클래식 스타일"),
     T(["노바이", "언더컨섬션", "무지출 챌린지"], ["no-buy", "no buy year", "no-buy challenge", "underconsumption", "underconsumption core"], "덜 사고 가진 것을 오래 쓰는 소비 절제 흐름"),
     T(["디인플루언싱"], ["deinfluencing", "de-influencing", "deinfluencer"], "'이건 사지 마세요' 식으로 과소비를 말리는 콘텐츠"),
@@ -182,7 +182,7 @@ function TRENDS(): GlobalEntity[] {
     T(["명품 피로", "명품 소비 둔화"], ["luxury fatigue", "luxury slowdown", "luxury shame", "luxury slump"], "명품 가격 인상에 대한 피로와 소비 둔화"),
     T(["빈티지 소비", "중고 패션"], ["thrifting", "thrift haul", "vintage shopping"], "빈티지·중고 옷을 골라 사는 소비"),
     // 스타일
-    T(["고프코어"], ["gorpcore"], "등산·아웃도어 옷을 일상복으로 입는 스타일"),
+    T(["고프코어", "고프 코어"], ["gorpcore"], "등산·아웃도어 옷을 일상복으로 입는 스타일"),
     T(["발레코어", "발레리나 슈즈", "발레 플랫"], ["balletcore", "ballet flats", "ballet flat", "ballerina flats", "ballerina shoes", "sneakerina", "sneakerinas"], "발레복·발레 플랫을 응용한 스타일"),
     T(["블록코어"], ["blokecore"], "축구 유니폼을 일상복에 섞는 스타일"),
     T(["놈코어", "대드코어"], ["normcore", "dadcore", "dad-core", "dad shoes"], "평범한 아빠 옷 같은 꾸미지 않은 스타일"),
@@ -193,14 +193,14 @@ function TRENDS(): GlobalEntity[] {
     T(["코케트", "리본 트렌드"], ["coquette", "bow trend", "bow-core", "bowcore"], "리본·레이스로 소녀스럽게 꾸미는 스타일"),
     T(["클린걸"], ["clean girl", "clean-girl"], "꾸민 듯 안 꾸민 단정한 스타일"),
     T(["Y2K 패션"], ["Y2K fashion", "Y2K style", "Y2K trend"], "2000년대 초반풍 스타일"),
-    T(["애슬레저"], ["athleisure"], "운동복을 일상복처럼 입는 스타일"),
+    T(["애슬레저", "애슬레져"], ["athleisure"], "운동복을 일상복처럼 입는 스타일"),
     T(["러닝 크루", "런클럽"], ["run club", "running club", "run clubs", "running clubs", "runcore"], "러닝 모임·러닝웨어가 패션·사교 문화가 되는 흐름"),
     T(["배럴 진", "배기 진", "와이드 데님"], ["barrel jeans", "barrel-leg jeans", "horseshoe jeans", "baggy jeans", "wide-leg jeans"], "통 넓은·곡선 실루엣 데님"),
     T(["슬림 스니커즈", "로우 프로파일 스니커즈"], ["slim sneakers", "skinny sneakers", "low-profile sneakers", "terrace sneakers"], "얇고 납작한 스니커즈 유행"),
     T(["메리제인"], ["mary janes", "mary jane shoes", "mary-janes"], "끈 달린 둥근 코 구두"),
-    T(["젤리슈즈"], ["jelly shoes", "jelly sandals"], "말랑한 PVC 소재 신발"),
+    T(["젤리슈즈", "젤리 슈즈"], ["jelly shoes", "jelly sandals"], "말랑한 PVC 소재 신발"),
     T(["스웨이드 트렌드"], ["suede trend", "suede season", "suede jacket"], "스웨이드 소재 재유행"),
-    T(["버터 옐로", "올해의 컬러"], ["butter yellow", "color of the year", "colour of the year", "mocha mousse"], "시즌을 대표하는 유행 컬러"),
+    T(["버터옐로", "버터 옐로", "버터옐로우", "올해의 컬러"], ["butter yellow", "color of the year", "colour of the year", "mocha mousse"], "시즌을 대표하는 유행 컬러"),
     T(["레오파드 패턴", "호피"], ["leopard print", "animal print trend"], "레오파드·애니멀 프린트 유행"),
     T(["스트리트 스타일"], ["street style"], "패션위크·도시 거리 착장이 화제가 되는 흐름"),
     T(["틱톡 패션", "바이럴 패션"], ["TikTok trend", "TikTok-viral", "viral on TikTok", "TikTok viral"], "틱톡에서 퍼진 패션 아이템·스타일"),

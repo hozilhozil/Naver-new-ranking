@@ -1,6 +1,7 @@
 // 2027 주차 플래너·기자 찾기·트렌드 리포트에 쓰는 분석 함수 모음 (브라우저에서 계산)
 // 입력: 저장된 패션 주제 랭킹 기사(TopicItem) + 기자명(BylineFile)
 
+import { isRiskWord } from "./textClean";
 import type { BylineFile, TopicItem } from "./archiveFormat";
 import { tokenize } from "./keywords";
 import { brandsIn, BRAND_GROUP_OF } from "./brands";
@@ -114,7 +115,7 @@ export function weeklyMatrix(rows: Enriched[], topN = 5): Map<number, Map<number
   for (const r of rows) {
     const y = acc.get(r.year) ?? new Map();
     const w = y.get(r.week) ?? new Map<string, number>();
-    for (const k of r.keywords) w.set(k, (w.get(k) ?? 0) + 1);
+    for (const k of r.keywords) if (!isRiskWord(k)) w.set(k, (w.get(k) ?? 0) + 1);
     y.set(r.week, w);
     acc.set(r.year, y);
     counts.set(`${r.year}-${r.week}`, (counts.get(`${r.year}-${r.week}`) ?? 0) + 1);
@@ -185,7 +186,7 @@ export function seasonKeywords(rows: Enriched[], years: number[]): SeasonKeyword
   const out: SeasonKeyword[] = [];
 
   for (const [keyword, byYear] of map) {
-    if (GENERIC.has(keyword) || /할인|세일|특가|블프|블랙프라이데이|쿠폰|적립|증정|기획전|프로모션|최저가|반값|혜택|빼빼로/.test(keyword)) continue; // 할인·혜택은 기사 소재로 쓰지 않음
+    if (GENERIC.has(keyword) || isRiskWord(keyword) || /할인|세일|특가|블프|블랙프라이데이|쿠폰|적립|증정|기획전|프로모션|최저가|반값|혜택|빼빼로/.test(keyword)) continue; // 할인·혜택은 기사 소재로 쓰지 않음
     const fashionWord = FASHION_VOCAB.has(keyword) || keyword in BRAND_GROUP_OF;
     // 연도를 합친 주차별 건수로 피크 주차 찾기
     const merged = new Map<number, number>();
@@ -235,6 +236,8 @@ export function seasonKeywords(rows: Enriched[], years: number[]): SeasonKeyword
 }
 
 /* ================= 4. 급상승 키워드 ================= */
+/** 급상승으로 보려면 이번 주 최소 이 건수 이상 (3건 미만은 우연일 가능성이 커서 제외) */
+export const MIN_RISING = 3;
 export type Rising = { keyword: string; now: number; before: number; ratio: number; isNew: boolean };
 
 /** 마지막 주(데이터 기준) vs 직전 4주 평균 */
@@ -248,6 +251,7 @@ export function risingKeywords(rows: Enriched[], lastDate: string): Rising[] {
     const t = toDate(r.date).getTime();
     const target = t >= lastMon ? nowC : t >= lastMon - 28 * DAY ? prevC : null;
     for (const k of r.keywords) {
+      if (isRiskWord(k)) continue; // 논란·사고 단어는 급상승 키워드로 추천하지 않음
       if (target) target.set(k, (target.get(k) ?? 0) + 1);
       if (t < lastMon) everBefore.add(k);
     }
@@ -257,7 +261,7 @@ export function risingKeywords(rows: Enriched[], lastDate: string): Rising[] {
       const before = (prevC.get(keyword) ?? 0) / 4;
       return { keyword, now, before, ratio: before ? now / before : now, isNew: !everBefore.has(keyword) };
     })
-    .filter((r) => r.now >= 2 && (r.before === 0 || r.ratio >= 2))
+    .filter((r) => r.now >= MIN_RISING && (r.before === 0 || r.ratio >= 2))
     .sort((a, b) => b.now - a.now || b.ratio - a.ratio)
     .slice(0, 20);
 }
@@ -356,7 +360,7 @@ export function reporterRanking(rows: Enriched[], lastDate: string): Reporter[] 
     const weekday = [0, 0, 0, 0, 0, 0, 0];
     let score = 0;
     for (const a of arts) {
-      a.keywords.forEach((k) => !(k in BRAND_GROUP_OF) && kw.set(k, (kw.get(k) ?? 0) + 1));
+      a.keywords.forEach((k) => !(k in BRAND_GROUP_OF) && !isRiskWord(k) && kw.set(k, (kw.get(k) ?? 0) + 1));
       a.brands.forEach((b) => br.set(b, (br.get(b) ?? 0) + 1));
       a.corners.forEach((c) => co.set(c, (co.get(c) ?? 0) + 1));
       tone[a.tone]++;

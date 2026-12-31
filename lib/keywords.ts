@@ -2,6 +2,9 @@
 // 형태소 분석기 없이 띄어쓰기 단위로 자르고, 끝에 붙은 조사를 떼고, 의미 없는 단어를 뺍니다.
 // 빼고 싶은 단어가 보이면 STOPWORDS에 추가하면 됩니다.
 
+import { canonical, isClicheWord } from "./textClean";
+import { BRAND_GROUP_OF } from "./brands";
+
 const STOPWORDS = new Set([
   // 기사 말머리·형식어
   "단독", "속보", "종합", "포토", "영상", "사진", "인터뷰", "기자", "뉴스", "오늘", "내일", "어제", "올해", "지난해",
@@ -30,6 +33,9 @@ export function normalize(token: string): string | null {
     if (/^\d+([.,]\d+)?$/.test(t) || t.length < 2) return null;
     return t.toUpperCase();
   }
+  // 브랜드 이름은 끝 글자를 조사로 잘못 떼지 않음 (유니클로→유니클, 까르띠에→까르띠 방지)
+  const brandHead = Object.keys(BRAND_GROUP_OF).find((b) => t === b || (t.startsWith(b) && PARTICLES.includes(t.slice(b.length))));
+  if (brandHead) return brandHead;
   for (const p of PARTICLES) {
     if (t.length - p.length >= 2 && t.endsWith(p)) {
       t = t.slice(0, -p.length);
@@ -40,8 +46,8 @@ export function normalize(token: string): string | null {
   // 서술어·관형어(통과시켰다, 발표한, 화제된 등)는 키워드에서 제외
   if (t.length >= 3 && /(했다|한다|된다|됐다|였다|켰다|졌다|겠다|었다|았다|는다|습니다|니다|는데|섭다|럽다|롭다|하다|할까|을까|나요|군요|네요|어요|아요|하는|되는|했던|하던|시킨|시켜|된|한)$/.test(t)) return null;
   if (/^\d/.test(t) && /[원명개건일년월%배위]$/.test(t)) return null; // 숫자+단위(10억원, 3일 등)
-  if (STOPWORDS.has(t)) return null;
-  return t;
+  if (STOPWORDS.has(t) || isClicheWord(t)) return null;
+  return canonical(t);
 }
 
 export function tokenize(title: string): string[] {

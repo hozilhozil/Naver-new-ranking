@@ -4,6 +4,7 @@
 // - '인기·열풍·품절·성장' 같은 흐름 단어는 문구에 넣지 않고 따로 세어, '검정 스타킹 · 인기'처럼 붙여 보여 줍니다.
 // - 여러 언론사가 함께 다룬 문구만 남겨, 한 매체의 연재·말머리가 트렌드로 잡히지 않게 합니다.
 
+import { canonical } from "./textClean";
 import { normalize } from "./keywords";
 import { FASHION_VOCAB } from "./insights";
 import { BRAND_GROUP_OF } from "./brands";
@@ -86,7 +87,7 @@ export function phrasesOf(title: string): { phrases: string[]; signals: string[]
       continue;
     }
     let t = nounOf ? nounOf(raw) : normalize(raw);
-    if (t && nounOf && normalize(t) === null) t = null; // 형식어·불용어(단독·기자·오늘 등)는 명사여도 뺌
+    if (t && nounOf) t = normalize(t) === null ? null : canonical(t); // 형식어·불용어·상투어(단독·기자·비결 등)는 명사여도 빼고, 같은 뜻 표기는 하나로
     seq.push(t && !WEAK.has(t) && !/^\d/.test(t) ? t : null);
   }
   const out = new Set<string>();

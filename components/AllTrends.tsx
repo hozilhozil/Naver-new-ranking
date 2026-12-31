@@ -18,6 +18,9 @@ const FIELD_STYLE: Record<Field, string> = {
   "사회·정치": "bg-slate-100 text-slate-400",
 };
 
+/** 'NEW'·급상승으로 올리려면 이 기간 최소 기사 수와 매체 수 (적은 건수의 우연한 등장 제외) */
+const HOT_MIN_N = 5;
+const HOT_MIN_PRESS = 2;
 type Row = TrendPhrase & { perWeek: number; prev: number; rise: number; isNew: boolean };
 
 function merge(weeks: TrendWeek[]): Map<string, TrendPhrase> {
@@ -76,7 +79,8 @@ export default function AllTrends() {
     for (const p of now.values()) {
       const perWeek = p.n / span;
       const prev = (before.get(p.p)?.n ?? 0) / prevWeeks;
-      list.push({ ...p, perWeek, prev, rise: prev ? perWeek / prev : Infinity, isNew: prev === 0 });
+      const enough = p.n >= HOT_MIN_N && p.pr >= HOT_MIN_PRESS;
+      list.push({ ...p, perWeek, prev, rise: prev ? perWeek / prev : enough ? Infinity : 1, isNew: prev === 0 && enough });
     }
     return list;
   }, [data, sel, span]);
@@ -92,7 +96,7 @@ export default function AllTrends() {
       list.sort(
         (a, b) =>
           // 새로 떴거나 2배 이상 늘어난 문구 먼저, 같은 묶음 안에서는 많이 나온 순
-          Number(b.isNew || b.rise >= 2) - Number(a.isNew || a.rise >= 2) ||
+          Number(b.isNew || (b.rise >= 2 && b.n >= HOT_MIN_N)) - Number(a.isNew || (a.rise >= 2 && a.n >= HOT_MIN_N)) ||
           (b.perWeek - b.prev) * Math.log2(1 + b.pr) - (a.perWeek - a.prev) * Math.log2(1 + a.pr)
       );
     return list;
@@ -112,7 +116,9 @@ export default function AllTrends() {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-semibold">전체 분야 이슈 흐름</h2>
+        <h2 className="font-semibold">
+          전체 분야 이슈 흐름 <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">모든 분야 랭킹 기사 기준</span>
+        </h2>
         <p className="text-xs text-slate-500">
           패션이 아닌 기사까지 모든 언론사 랭킹 제목에서 함께 나온 문구를 모았습니다. 날씨·소비·여가 흐름을 패션 기사와 엮을 소재로 쓰십시오.
         </p>
