@@ -60,7 +60,7 @@ const SCHEMA = `다음 JSON 하나만 출력하세요. 설명·코드블록 표�
 type Body = {
   mode?: "full" | "section";
   section?: string;
-  input?: { brand: string; headline: string; subtitle?: string; memo?: string };
+  input?: { brand: string; headline: string; subtitle?: string; memo?: string; sales?: string; product?: string; reaction?: string; taboo?: string; diff?: string };
   brandIntro?: string;
   release?: string; // 배포 예정 (예: 2027년 2월)
   evidence?: unknown;
@@ -76,6 +76,9 @@ function userPrompt(b: Body) {
     b.release ? `[배포 예정] ${b.release} — 이 시점에 맞는 계절감·시의성으로 쓴다` : "",
     i.subtitle ? `[부제 초안] ${i.subtitle}` : "",
     i.memo ? `[내부 자료 메모 — 이 내용의 수치·사실은 근거로 써도 됨]\n${i.memo}` : "",
+    `[브랜드 팩트 — 적힌 것만 사실로 쓰고, '확인필요'인 항목은 본문에 [공란]으로 남긴다]\n판매·실적: ${i.sales?.trim() || "확인필요"}\n신제품·대표 상품: ${i.product?.trim() || "확인필요"}\n고객 반응: ${i.reaction?.trim() || "확인필요"}`,
+    i.taboo?.trim() ? `[금기·주의 — 반드시 지킨다]\n${i.taboo}` : "",
+    i.diff?.trim() ? `[작년 같은 시기 기사와 다른 점 — 이 차별점을 기획 문장과 앵글에 반영한다]\n${i.diff}` : "",
     b.template ? `[양식·톤 참고 자료]\n${b.template}` : "",
     `[근거 자료 — 사이트의 네이버 랭킹·트렌드·글로벌 이슈 데이터]\n${JSON.stringify(b.evidence ?? {}, null, 1)}`,
   ]

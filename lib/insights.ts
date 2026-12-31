@@ -61,6 +61,19 @@ export function holidayAlignedWeek(baseYear: number, week: number, otherYear: nu
   return null;
 }
 
+/** holidayAlignedWeek의 반대: 과거 연도 주차 → 계획 연도(2027) 기준 주차 (명절 ±3주만 옮기고 나머지는 그대로) */
+export const SEASON_BASE_YEAR = 2027;
+export function alignWeek(year: number, week: number, baseYear = SEASON_BASE_YEAR): number {
+  if (year === baseYear) return week;
+  for (const h of eventsOfYear(year).filter((e) => HOLIDAYS.includes(e.name))) {
+    const d = week - isoWeek(h.date).week;
+    if (Math.abs(d) > 3) continue;
+    const base = eventsOfYear(baseYear).find((e) => e.name === h.name);
+    return base ? isoWeek(base.date).week + d : week;
+  }
+  return week;
+}
+
 /** 주차가 속한 달(목요일 기준) */
 export const weekMonth = (year: number, week: number) =>
   +fmt(new Date(toDate(weekMonday(year, week)).getTime() + 3 * DAY)).slice(5, 7);
@@ -190,7 +203,8 @@ export function seasonKeywords(rows: Enriched[], years: number[]): SeasonKeyword
     for (const k of r.keywords) {
       const ky = map.get(k) ?? new Map();
       const kw = ky.get(r.year) ?? new Map<number, number>();
-      kw.set(r.week, (kw.get(r.week) ?? 0) + 1);
+      const aw = alignWeek(r.year, r.week); // 설·추석 앞뒤는 계획 연도 명절 기준 주차로 옮겨서 셈
+      kw.set(aw, (kw.get(aw) ?? 0) + 1);
       ky.set(r.year, kw);
       map.set(k, ky);
     }
@@ -200,7 +214,7 @@ export function seasonKeywords(rows: Enriched[], years: number[]): SeasonKeyword
   for (const r of rows) {
     if (!years.includes(r.year)) continue;
     const set = covered.get(r.year) ?? new Set<number>();
-    set.add(r.week);
+    set.add(alignWeek(r.year, r.week));
     covered.set(r.year, set);
   }
   const out: SeasonKeyword[] = [];

@@ -43,6 +43,39 @@ function merge(weeks: TrendWeek[]): Map<string, TrendPhrase> {
   return m;
 }
 
+/**
+ * 같은 사건을 가리키는 문구 묶기 (예: '이삭토스트', '이삭토스트 사과', '토스트 가맹점'…)
+ * 대표 기사를 2건 이상 같이 쓰거나, 단어 하나를 공유하면서 대표 기사 1건 이상을 같이 쓰면 같은 이슈로 봄.
+ * 정렬된 순서에서 앞(더 중요한) 문구가 대표가 되고, 나머지는 '관련 문구'로 붙음.
+ */
+function groupSameIssue<T extends TrendPhrase>(list: T[]): (T & { related: string[] })[] {
+  const arts = list.map((r) => new Set(r.s.map(([, code, aid]) => `${code}/${aid}`)));
+  const words = list.map((r) => new Set(r.p.split(" ")));
+  const parent = list.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < list.length; i++)
+    for (let j = i + 1; j < list.length; j++) {
+      let shared = 0;
+      for (const a of arts[i]) if (arts[j].has(a)) shared++;
+      // 한 문구가 다른 문구를 통째로 포함 ('이삭토스트' ⊂ '이삭토스트 매출')하고 건수가 크게 차이 나지 않으면 같은 이슈
+      const [small, big] = words[i].size <= words[j].size ? [i, j] : [j, i];
+      const contains = [...words[small]].every((w) => words[big].has(w)) && Math.max(list[i].n, list[j].n) <= 4 * Math.min(list[i].n, list[j].n);
+      if (!shared && !contains) continue;
+      const sameWord = [...words[i]].some((w) => words[j].has(w));
+      if (shared >= 2 || (shared && sameWord) || contains) {
+        const a = find(i), b = find(j);
+        if (a !== b) parent[Math.max(a, b)] = Math.min(a, b); // 앞쪽(정렬상 위) 문구가 대표
+      }
+    }
+  const out = new Map<number, T & { related: string[] }>();
+  list.forEach((r, i) => {
+    const root = find(i);
+    if (root === i) out.set(i, { ...r, related: [] });
+    else out.get(root)?.related.push(r.p);
+  });
+  return [...out.values()];
+}
+
 const dot = (d: string) => d.slice(5).replace("-", ".");
 
 export default function AllTrends() {
@@ -99,7 +132,8 @@ export default function AllTrends() {
           Number(b.isNew || (b.rise >= 2 && b.n >= HOT_MIN_N)) - Number(a.isNew || (a.rise >= 2 && a.n >= HOT_MIN_N)) ||
           (b.perWeek - b.prev) * Math.log2(1 + b.pr) - (a.perWeek - a.prev) * Math.log2(1 + a.pr)
       );
-    return list;
+    // 화면에 보일 앞쪽 800개만 묶음 계산 (그 뒤는 그대로)
+    return [...groupSameIssue(list.slice(0, 800)), ...list.slice(800).map((r) => ({ ...r, related: [] as string[] }))];
   }, [rows, fields, sort, q, onlySig]);
 
   const toggleField = (f: Field) =>
@@ -191,6 +225,11 @@ export default function AllTrends() {
                   <li key={r.p} className="border-b border-slate-100">
                     <button onClick={() => setOpen(open === r.p ? null : r.p)} className="flex w-full items-center gap-2 px-1 py-2 text-left text-sm hover:bg-slate-50">
                       <span className="font-semibold">{r.p}</span>
+                      {r.related.length > 0 && (
+                        <span title={`같은 이슈로 묶인 문구: ${r.related.join(", ")}`} className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">
+                          +관련 {r.related.length}
+                        </span>
+                      )}
                       {r.sig && <span className="rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">{r.sig}</span>}
                       <span className={`rounded px-1.5 text-[10px] ${FIELD_STYLE[r.f]}`}>{r.f}</span>
                       <span className="ml-auto shrink-0 tabular-nums text-xs text-slate-500">
@@ -216,6 +255,7 @@ export default function AllTrends() {
                             </li>
                           ))}
                         </ul>
+                        {r.related.length > 0 && <p className="mt-2 text-slate-500">같은 이슈로 묶은 문구: {r.related.join(" · ")}</p>}
                         <p className="mt-2 text-slate-500">
                           직전 4주 평균 주 {r.prev.toFixed(1)}건 → {span === 1 ? "이번" : "최근 4주 평균"} 주 {r.perWeek.toFixed(1)}건
                           {brands.length > 0 && <> · 엮을 수 있는 이랜드 브랜드: <b className="text-slate-700">{brands.join(", ")}</b></>}

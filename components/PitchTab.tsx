@@ -8,12 +8,14 @@ import { ALL_PLAN_BRANDS, brandByName } from "@/lib/elandBrands";
 import { BRAND_PROFILE } from "@/lib/headlineStudio";
 import type { TrendWeek } from "@/lib/trendPhrases";
 import type { GlobalDay } from "@/lib/globalFormat";
-import { buildEvidence, DOC_SECTIONS, recommendReporters, topicKeywords, type Evidence, type PitchDoc, type PitchInput } from "@/lib/pitch";
+import { buildEvidence, DOC_SECTIONS, FACT_FIELDS, recommendReporters, topicKeywords, type Evidence, type PitchDoc, type PitchInput } from "@/lib/pitch";
 import { downloadPitchDocx } from "@/lib/pitchDocx";
 import { OUTCOME_PREFILL } from "./OutcomesTab";
 import { PITCH_PREFILL, type PitchPrefill } from "@/lib/pitchPrefill";
 
 const KEY_STORE = "naver-ranking:pitch-key";
+const PRESET_STORE = "naver-ranking:brand-presets"; // 브랜드별 기본 팩트·금기 (이 브라우저)
+type BrandPreset = { product?: string; taboo?: string };
 const DRAFT_STORE = "naver-ranking:pitch-draft";
 type Draft = { input: PitchInput; month: number; year?: number; doc: PitchDoc | null; evidence: Evidence | null; at: string };
 
@@ -63,12 +65,14 @@ export default function PitchTab() {
         const p = JSON.parse(raw) as PitchPrefill;
         setDraft((d) => ({
           ...d,
-          input: {
-            brand: p.brand || d.input.brand,
-            headline: p.headline ?? "",
-            subtitle: p.subtitle ?? "",
-            memo: p.memo ?? "",
-          },
+          input: (() => {
+            const brand = p.brand || d.input.brand;
+            let pr: BrandPreset = {};
+            try {
+              pr = (JSON.parse(localStorage.getItem(PRESET_STORE) ?? "{}") as Record<string, BrandPreset>)[brand] ?? {};
+            } catch {}
+            return { brand, headline: p.headline ?? "", subtitle: p.subtitle ?? "", memo: p.memo ?? "", product: pr.product ?? "", taboo: pr.taboo ?? "" };
+          })(),
           ...(p.release ? { year: +p.release.slice(0, 4), month: +p.release.slice(5, 7) } : {}),
           doc: null,
           evidence: null,
@@ -81,6 +85,14 @@ export default function PitchTab() {
   }, []);
   const [sentFrom, setSentFrom] = useState(false);
   const setInp = (p: Partial<PitchInput>) => setDraft((d) => ({ ...d, input: { ...d.input, ...p } }));
+  const [presets, setPresets] = useLocalStore<Record<string, BrandPreset>>(PRESET_STORE, {});
+  const preset = presets[inp.brand] ?? {};
+  // 브랜드를 바꾸면 그 브랜드 기본값(대표 상품·금기)을 채움 — 이미 적은 값은 그대로
+  const changeBrand = (brand: string) => {
+    const p = presets[brand] ?? {};
+    setDraft((d) => ({ ...d, input: { ...d.input, brand, taboo: p.taboo ?? "", product: d.input.product || p.product || "" } }));
+  };
+  const savePreset = () => setPresets((all) => ({ ...all, [inp.brand]: { product: inp.product ?? "", taboo: inp.taboo ?? "" } }));
 
   // 근거 데이터 (비용 없음)
   const [recentWeeks, setRecentWeeks] = useState<TrendWeek[]>([]);
@@ -96,8 +108,8 @@ export default function PitchTab() {
 
   const keywords = useMemo(() => topicKeywords(inp.headline, inp.subtitle), [inp.headline, inp.subtitle]);
   const liveEvidence = useMemo(
-    () => (inp.headline.trim() ? buildEvidence({ input: inp, rows, recentWeeks, digest, globalDays, month: draft.month }) : null),
-    [inp, rows, recentWeeks, digest, globalDays, draft.month]
+    () => (inp.headline.trim() ? buildEvidence({ input: inp, rows, recentWeeks, digest, globalDays, month: draft.month, year: releaseYear }) : null),
+    [inp, rows, recentWeeks, digest, globalDays, draft.month, releaseYear]
   );
   const recs = useMemo(() => recommendReporters(reporters, beat.index, keywords), [reporters, beat.index, keywords]);
 
@@ -139,8 +151,10 @@ export default function PitchTab() {
     evidence: ev,
   });
 
+  const needDiff = !!liveEvidence?.lastYear?.length && !inp.diff?.trim();
   async function writeAll() {
     if (!inp.headline.trim()) return setErr("헤드라인을 먼저 써 주세요.");
+    if (needDiff) return setErr("작년 같은 시기에 비슷한 랭킹 기사가 있습니다. 아래 '작년과 다른 점'을 한 줄 적어 주세요.");
     if (!pass) return setAskPass(true);
     setErr("");
     setBusy("all");
@@ -186,7 +200,7 @@ export default function PitchTab() {
         <div className="grid gap-3 md:grid-cols-[160px_1fr]">
           <label className="pt-2 text-sm text-slate-600">브랜드</label>
           <div className="flex gap-2">
-            <select value={inp.brand} onChange={(e) => setInp({ brand: e.target.value })} className={`${input} max-w-[200px]`}>
+            <select value={inp.brand} onChange={(e) => changeBrand(e.target.value)} className={`${input} max-w-[200px]`}>
               {ALL_PLAN_BRANDS.map((b) => (
                 <option key={b.name}>{b.name}</option>
               ))}
@@ -216,6 +230,25 @@ export default function PitchTab() {
             <span className="block text-[11px] text-slate-400">실적·상품명·담당자 코멘트</span>
           </label>
           <textarea value={inp.memo} onChange={(e) => setInp({ memo: e.target.value })} rows={3} placeholder="여기 적은 수치·사실만 초안에 수치로 들어갑니다. 없으면 [공란]으로 남깁니다." className={`${input} resize-y`} />
+          {FACT_FIELDS.map(({ key, label, ph }) => (
+            <FactRow key={key} label={label}>
+              <input value={(inp[key] as string) ?? ""} onChange={(e) => setInp({ [key]: e.target.value })} placeholder={ph} className={input} />
+            </FactRow>
+          ))}
+          <label className="pt-2 text-sm text-slate-600">
+            금기·주의 (선택)
+            <span className="block text-[11px] text-slate-400">브랜드별 기본값으로 저장 가능</span>
+          </label>
+          <div className="flex gap-2">
+            <input value={inp.taboo ?? ""} onChange={(e) => setInp({ taboo: e.target.value })} placeholder="예: 경쟁사 실명 비교 금지, '최초' 표현 금지, 가격 강조 금지" className={input} />
+            <button
+              onClick={savePreset}
+              title="대표 상품·금기를 이 브랜드의 기본값으로 저장 (이 브라우저)"
+              className={`shrink-0 rounded-lg px-3 text-xs ring-1 ${preset.taboo === (inp.taboo ?? "") && preset.product === (inp.product ?? "") && (preset.taboo || preset.product) ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-white text-slate-600 ring-slate-300 hover:bg-slate-50"}`}
+            >
+              {inp.brand} 기본값 저장
+            </button>
+          </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {keywords.length > 0 && (
@@ -280,6 +313,21 @@ export default function PitchTab() {
             ))}
           </EvidenceBox>
           {ev.bridge && <p className="text-xs text-emerald-800 md:col-span-3">브랜드 연결고리: {ev.bridge}</p>}
+          {!!ev.lastYear?.length && (
+            <div className={`${box} p-3 md:col-span-3 ${needDiff ? "border-amber-300 bg-amber-50/40" : ""}`}>
+              <p className="mb-1.5 text-sm font-semibold text-slate-700">
+                작년 같은 달({releaseYear - 1}년 {draft.month}월) 비슷한 랭킹 기사 <span className="text-xs font-normal text-slate-500">— 같은 기획을 반복하지 않도록 차별점을 한 줄 적어 주세요 (AI 작성 전 필수)</span>
+              </p>
+              <ul className="mb-2 space-y-1 text-xs">
+                {ev.lastYear.map((a, i) => (
+                  <li key={i}>
+                    <a href={a.url} target="_blank" rel="noreferrer" className="hover:underline">{a.title}</a> <span className="text-slate-400">{a.date.slice(2).replaceAll("-", ".")} {a.press} {a.rank}위</span>
+                  </li>
+                ))}
+              </ul>
+              <input value={inp.diff ?? ""} onChange={(e) => setInp({ diff: e.target.value })} placeholder="작년과 다른 점 (예: 작년은 가격 경쟁, 올해는 출근룩 수요와 소재 차별화)" className={input} />
+            </div>
+          )}
         </div>
       )}
 
@@ -400,5 +448,18 @@ function SectionEditor({ value, onChange }: { value: PitchDoc[keyof PitchDoc]; o
         </div>
       ))}
     </div>
+  );
+}
+
+function FactRow({ label, children }: { label: string; children: React.ReactElement<{ value?: string }> }) {
+  const empty = !String(children.props.value ?? "").trim();
+  return (
+    <>
+      <label className="flex items-center gap-1.5 pt-2 text-sm text-slate-600">
+        {label}
+        {empty && <span className="rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800" title="비어 있으면 AI가 이 부분을 [공란]으로 남깁니다">확인필요</span>}
+      </label>
+      {children}
+    </>
   );
 }

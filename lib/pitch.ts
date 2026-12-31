@@ -14,7 +14,23 @@ import { categoryOf, CATEGORY_LABEL } from "./pressCategories";
 import { matchBeat, type BeatIndex } from "./beatList";
 
 /* ---------- 입력 · 근거 · 결과 타입 ---------- */
-export type PitchInput = { brand: string; headline: string; subtitle: string; memo: string };
+export type PitchInput = {
+  brand: string;
+  headline: string;
+  subtitle: string;
+  memo: string;
+  /** 브랜드 팩트 칸 — 비어 있으면 '확인필요'로 넘겨 AI가 수치를 지어내지 않게 함 */
+  sales?: string; // 판매·실적
+  product?: string; // 신제품·대표 상품
+  reaction?: string; // 고객 반응
+  taboo?: string; // 금기·주의 (브랜드 기본값)
+  diff?: string; // 작년 같은 시기 기사와 다른 점
+};
+export const FACT_FIELDS = [
+  { key: "sales", label: "판매·실적", ph: "예: 1~11월 판매량 전년 대비 [공란]% 증가, 초도 물량 2주 완판" },
+  { key: "product", label: "신제품·대표 상품", ph: "예: 울 블렌드 핸드메이드 코트 3종, 59,900원 경량패딩 '씬라이트'" },
+  { key: "reaction", label: "고객 반응", ph: "예: 재구매율, 리뷰 키워드('가볍다'), 매장 반응" },
+] as const;
 
 export type EvidenceTrend = { phrase: string; signal?: string; field: string; when: string; articles: number; presses: number; sample: string };
 export type EvidenceArticle = { date: string; press: string; rank: number; title: string; url: string; eland: boolean; risk?: string[] /* 논란·사고 단어 — 긍정 근거로 쓰지 말 것 */ };
@@ -26,6 +42,7 @@ export type Evidence = {
   seasonTrends: EvidenceTrend[]; // 과거 같은 달 흐름
   articles: EvidenceArticle[]; // 관련 패션 랭킹 기사
   global: EvidenceGlobal[]; // 관련 해외 이슈
+  lastYear?: EvidenceArticle[]; // 작년 같은 달 비슷한 랭킹 기사 (반복 기획 방지)
 };
 
 export type PitchDoc = {
@@ -85,11 +102,15 @@ export function buildEvidence(opts: {
   digest: DigestWeek[];
   globalDays: GlobalDay[];
   month: number; // 배포 예정 월 (같은 시기 과거 흐름용)
+  year?: number; // 배포 예정 연도
 }): Evidence {
   const { input, rows, recentWeeks, digest, globalDays, month } = opts;
+  const year = opts.year ?? new Date().getFullYear();
   const kws = topicKeywords(input.headline, input.subtitle);
   const fit = kws.length ? fitOf(kws[0], input.brand) : null;
-  const bridge = fit?.ok && fit.bridge ? `${fit.theme?.label ?? kws[0]} → ${fit.bridge.item} · ${fit.bridge.scene}` : null;
+  const rawBridge = fit?.ok && fit.bridge ? `${fit.theme?.label ?? kws[0]} → ${fit.bridge.item} · ${fit.bridge.scene}` : null;
+  // 자리표시([대표 상품] 등)만 있는 연결고리는 근거가 아니므로 숨김
+  const bridge = rawBridge && !/\[[^\]]*\]|기타 소재/.test(rawBridge) ? rawBridge : null;
 
   // 최근 4주: 키워드가 들어간 문구 우선, 없으면 생활 분야의 강한 흐름
   const recent: EvidenceTrend[] = [];
@@ -135,7 +156,17 @@ export function buildEvidence(opts: {
       global.push({ date: d.date, name: i.name, sources: i.sources.length, gap: GAP_LABEL[gapLevel(i)], head: i.heads[0]?.[0] ?? "" });
     }
 
-  return { keywords: kws, bridge, recentTrends: recent.slice(0, 10), seasonTrends: season.slice(0, 8), articles, global: global.slice(0, 6) };
+  // 작년 같은 달: 키워드가 맞는 랭킹 기사, 없으면 같은 브랜드 기사 (최대 3건)
+  const ym = `${year - 1}-${String(month).padStart(2, "0")}`;
+  const sameMonth = rows.filter((r) => r.date.startsWith(ym));
+  const byKw = sameMonth.filter((r) => hits(r.title, kws).length);
+  const byBrand = sameMonth.filter((r) => r.title.includes(input.brand));
+  const lastYear = (byKw.length ? byKw : byBrand)
+    .sort((a, b) => a.rank - b.rank)
+    .slice(0, 3)
+    .map((r) => ({ date: r.date, press: r.pressName, rank: r.rank, title: r.title, url: r.url, eland: r.brands?.some((b) => BRAND_WORDS.has(b)) ?? false }));
+
+  return { keywords: kws, bridge, recentTrends: recent.slice(0, 10), seasonTrends: season.slice(0, 8), articles, global: global.slice(0, 6), lastYear };
 }
 
 /* ---------- 피칭 기자 추천 ---------- */
