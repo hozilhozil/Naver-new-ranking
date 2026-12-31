@@ -353,7 +353,7 @@ function IssueCard({ issue: i, mode, onPickDay }: { issue: Agg; mode: "day" | "r
   const heads = open ? i.heads : i.heads.slice(0, 3);
   const desc = ENTITY_BY_ID.get(i.id)?.desc;
   return (
-    <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className={`rounded px-2 py-0.5 text-xs font-bold ${GAP_STYLE[lv]}`}>{lv === "unknown" ? "국내 확인 실패" : GAP_LABEL[lv]}</span>
         <h3 className="text-lg font-bold">{i.name}</h3>
@@ -398,8 +398,8 @@ function IssueCard({ issue: i, mode, onPickDay }: { issue: Agg; mode: "day" | "r
         </div>
       )}
 
-      <div className="mt-3 grid gap-4 md:grid-cols-[1fr_minmax(0,22rem)]">
-        <div>
+      <div className="mt-3 grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
+        <div className="min-w-0">
           <p className="mb-1 text-xs font-semibold text-slate-500">해외 기사</p>
           <ul className="space-y-1">
             {heads.map((h, k) => (
@@ -411,7 +411,9 @@ function IssueCard({ issue: i, mode, onPickDay }: { issue: Agg; mode: "day" | "r
               {open ? "접기" : `해외 기사 ${i.heads.length - 3}건 더 보기`}
             </button>
           )}
-          <p className="mt-1.5 truncate text-[11px] text-slate-400">매체: {i.sources.join(", ")}</p>
+          <p className="mt-1.5 line-clamp-2 break-words text-[11px] text-slate-400" title={i.sources.join(", ")}>
+            매체 {i.sources.length}곳: {i.sources.join(", ")}
+          </p>
         </div>
         <div className="rounded-lg bg-slate-50 p-3">
           <p className="mb-1 text-xs font-semibold text-slate-500">국내 기사 (같은 시기)</p>
