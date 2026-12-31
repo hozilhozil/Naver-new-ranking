@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { reporterRanking, type Reporter } from "@/lib/insights";
+import { REPORTER_KINDS, reporterRanking, type Reporter, type ReporterKind } from "@/lib/insights";
 import { downloadCsv, useFashionArchive, useLocalStore } from "@/lib/useFashionArchive";
 import { subscriberLabel } from "@/lib/subscribers";
 import { TONE_LABEL } from "@/lib/sentiment";
@@ -55,6 +55,7 @@ export default function ReportersTab() {
   // 매체 유형(종합지·경제지·방송…)과 네이버 CP 여부
   const [cat, setCat] = useState<Category | null>(null);
   const [cpOnly, setCpOnly] = useState(false);
+  const [kind, setKind] = useState<ReporterKind | null>(null); // 기사 유형 필터
   const presses = usePressList();
   const cpIdx = useMemo(() => buildCpIndex(presses), [presses]);
   const entryType = (e: BeatEntry) => {
@@ -83,6 +84,7 @@ export default function ReportersTab() {
       .filter((r) => grade === "전체" || r.grade === grade)
       .filter((r) => beatPass(r.id))
       .filter((r) => !cat || categoryOf(r.pressCode) === cat)
+      .filter((r) => !kind || r.kind === kind)
       .filter(
         (r) =>
           !query ||
@@ -97,7 +99,7 @@ export default function ReportersTab() {
         sort === "count" ? b.count - a.count : sort === "recent" ? (a.lastDate < b.lastDate ? 1 : -1) : b.score - a.score
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reporters, grade, q, sort, beatOf, beatOnly, beatFilter, cat]);
+  }, [reporters, grade, q, sort, beatOf, beatOnly, beatFilter, cat, kind]);
 
   // 랭킹 기록이 아직 없는 출입기자 (출입기자만 보기·담당 필터일 때 아래에 따로 표시)
   const beatNoRank = useMemo(() => {
@@ -212,6 +214,15 @@ export default function ReportersTab() {
             </Notice>
 
             <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-slate-500" title="기자가 쓴 패션 랭킹 기사 중 가장 많은 유형. 대문·면탑 기획기사는 '산업·유통'형이 맞습니다">기사 유형</span>
+              <button onClick={() => setKind(null)} className={`rounded-full px-2.5 py-1 font-medium ${!kind ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>전체</button>
+              {REPORTER_KINDS.map((k) => (
+                <button key={k} onClick={() => setKind(kind === k ? null : k)} className={`rounded-full px-2.5 py-1 font-medium ${kind === k ? "bg-slate-900 text-white" : KIND_STYLE[k] + " hover:opacity-80"}`}>
+                  {k} {reporters.filter((r) => r.kind === k).length}
+                </button>
+              ))}
+            </div>
+            <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs">
               <span className="text-slate-500">매체 유형</span>
               {CATEGORIES.filter((c) => reporters.some((r) => categoryOf(r.pressCode) === c)).map((c) => (
                 <button
@@ -271,6 +282,7 @@ export default function ReportersTab() {
                             <span className="text-sm text-slate-500">{r.pressName}</span>
                             <PressType code={r.pressCode} />
                             {beatOf.has(r.id) && <BeatBadge b={beatOf.get(r.id)!.e} />}
+                            <KindBadge r={r} />
                             <span className="ml-auto text-xs text-slate-400">{r.score}점</span>
                           </div>
                           <p className="mt-1 text-xs text-slate-500">
@@ -553,6 +565,21 @@ export function Notice({ tone, children }: { tone: "amber" | "red" | "slate"; ch
         ? "border-red-200 bg-red-50 text-red-700"
         : "border-slate-200 bg-white text-slate-600";
   return <div className={`mb-4 rounded-lg border px-4 py-3 text-sm ${cls}`}>{children}</div>;
+}
+
+export const KIND_STYLE: Record<ReporterKind, string> = {
+  "산업·유통": "bg-emerald-50 text-emerald-800",
+  명품: "bg-violet-50 text-violet-800",
+  "화보·연예·라이프": "bg-pink-50 text-pink-800",
+  영상: "bg-sky-50 text-sky-800",
+};
+export function KindBadge({ r }: { r: Pick<Reporter, "kind" | "kinds" | "count"> }) {
+  const share = Math.round((r.kinds[r.kind] / Math.max(1, r.count)) * 100);
+  return (
+    <span title={REPORTER_KINDS.map((k) => `${k} ${r.kinds[k]}건`).join(" · ")} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${KIND_STYLE[r.kind]}`}>
+      {r.kind} {share}%
+    </span>
+  );
 }
 
 /** 저장 위치 표시 — 모든 탭에서 같은 문구 */

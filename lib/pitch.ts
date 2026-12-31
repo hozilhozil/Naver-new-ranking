@@ -148,13 +148,14 @@ export function recommendReporters(reporters: Reporter[], beatIndex: BeatIndex, 
   return reporters
     .map((r) => ({ r, b: matchBeat(beatIndex, r.name, r.pressName) }))
     .filter(({ r, b }) => b && r.count > 0 && !r.articles.some((a) => hits(a.title, keywords).length))
-    .sort((x, y) => gradeOrder[x.r.grade] - gradeOrder[y.r.grade] || y.r.score - x.r.score)
+    // 대문·면탑 기획기사라 산업·유통형 기자 먼저, 그다음 등급·점수
+    .sort((x, y) => Number(y.r.kind === "산업·유통") - Number(x.r.kind === "산업·유통") || gradeOrder[x.r.grade] - gradeOrder[y.r.grade] || y.r.score - x.r.score)
     .slice(0, limit)
     .map(({ r, b }) => ({
       ...r,
       beat: b!.e.beat,
       dept: b!.e.dept,
       category: CATEGORY_LABEL[categoryOf(r.pressCode)],
-      reason: `패션 랭킹 ${r.count}건 · 주력 ${r.keywords.slice(0, 3).map(([k]) => k).join("·") || "—"} · '${keywords.slice(0, 2).join("·")}' 주제는 아직 안 씀`,
+      reason: `${r.kind}형 · 패션 랭킹 ${r.count}건 · 주력 ${r.keywords.slice(0, 3).map(([k]) => k).join("·") || "—"} · '${keywords.slice(0, 2).join("·")}' 주제는 아직 안 씀`,
     }));
 }

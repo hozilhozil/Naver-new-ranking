@@ -79,7 +79,18 @@ export const ELAND_BRANDS: ElandBrand[] = [
 export const CORPORATE = { name: "이랜드월드", desc: "패션 기업", keywords: [], rivals: [] } as ElandBrand;
 
 export const ALL_PLAN_BRANDS = [CORPORATE, ...ELAND_BRANDS];
-export const brandByName = (name: string) => ALL_PLAN_BRANDS.find((b) => b.name === name);
+/** 영문·띄어쓰기 표기 → 사전 표기 (스파오 vs SPAO 흔들림 방지) */
+const BRAND_ALIAS: Record<string, string> = {
+  SPAO: "스파오", "SPAO KIDS": "스파오키즈", SPAOKIDS: "스파오키즈", "스파오 키즈": "스파오키즈",
+  MIXXO: "미쏘", ROEM: "로엠", "WHO.A.U": "후아유", WHOAU: "후아유", "WHO A U": "후아유",
+  "NEW BALANCE": "뉴발란스", NB: "뉴발란스", "NEW BALANCE KIDS": "뉴발란스키즈", "뉴발란스 키즈": "뉴발란스키즈",
+  OTZ: "오찌", HOKA: "호카", LLOYD: "로이드", CLAVIS: "클라비스", "E-LAND": "이랜드월드", 이랜드: "이랜드월드", "ELAND WORLD": "이랜드월드",
+};
+export const brandByName = (name: string) => {
+  const n = name.trim();
+  const key = BRAND_ALIAS[n.toUpperCase()] ?? BRAND_ALIAS[n] ?? n;
+  return ALL_PLAN_BRANDS.find((b) => b.name === key);
+};
 
 /** 키워드(또는 경쟁 브랜드)와 연결되는 이랜드 브랜드 */
 export function brandsForKeyword(keyword: string): ElandBrand[] {

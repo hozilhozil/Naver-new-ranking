@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import {
   eventsInWeek,
+  holidayAlignedWeek,
   reportersForKeywords,
   seasonKeywords,
   weekMonth,
@@ -13,9 +14,11 @@ import {
 } from "@/lib/insights";
 import { downloadCsv, parseCsv, useLocalStore } from "@/lib/useFashionArchive";
 import { SendToPitchButton } from "@/lib/pitchPrefill";
-import { GradeBadge, Notice, ReporterDrawer, TabHeader, useReporters } from "./ReportersTab";
+import { ALL_PLAN_BRANDS, brandByName } from "@/lib/elandBrands";
+import { GradeBadge, KindBadge, Notice, ReporterDrawer, TabHeader, useReporters } from "./ReportersTab";
 
 const PLAN_YEAR = 2027;
+const TOP_REPORTERS = 5; // 주차별 추천 기자는 상위 5명만 먼저 보여 줌
 const PLAN_KEY = "naver-ranking:plan-2027";
 
 type Plan = Record<number, { topic: string; brand: string; owner: string; memo: string }>;
@@ -105,7 +108,7 @@ export default function PlannerTab() {
     for (const r of rowsCsv.slice(1)) {
       const w = parseInt(r[idx("주차")] ?? "", 10);
       if (!w) continue;
-      next[w] = { topic: r[idx("알리기 소재")] ?? "", brand: r[idx("브랜드")] ?? "", owner: r[idx("담당")] ?? "", memo: r[idx("메모")] ?? "" };
+      next[w] = { topic: r[idx("알리기 소재")] ?? "", brand: brandByName(r[idx("브랜드")] ?? "")?.name ?? r[idx("브랜드")] ?? "", owner: r[idx("담당")] ?? "", memo: r[idx("메모")] ?? "" };
     }
     setPlan(next);
   }
@@ -115,7 +118,9 @@ export default function PlannerTab() {
     if (w) weekRefs.current[w]?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const picked = pickWeek ? reportersForKeywords(reporters, weekKeywords(pickWeek)).slice(0, 30) : [];
+  const [showAllRep, setShowAllRep] = useState(false);
+  const pickedAll = pickWeek ? reportersForKeywords(reporters, weekKeywords(pickWeek)) : [];
+  const picked = showAllRep ? pickedAll.slice(0, 30) : pickedAll.slice(0, TOP_REPORTERS);
   const openR = reporters.find((r) => r.id === openReporter) ?? null;
 
   return (
@@ -244,10 +249,18 @@ export default function PlannerTab() {
                         ))}
                       </td>
                       {pastYears.map((y) => {
-                        const cell = matrix.get(y)?.get(w);
-                        const yev = eventsInWeek(y, w);
+                        // 설·추석 앞뒤 3주는 그 해 명절 기준 같은 거리의 주차와 비교
+                        const hol = holidayAlignedWeek(PLAN_YEAR, w, y);
+                        const yw = hol?.week ?? w;
+                        const cell = matrix.get(y)?.get(yw);
+                        const yev = eventsInWeek(y, yw);
                         return (
                           <td key={y} className="px-3 py-3">
+                            {hol && (
+                              <div className="mb-1 text-[10px] font-medium text-violet-700" title="명절은 해마다 주차가 달라, 명절까지 남은 주 수가 같은 주차끼리 비교합니다">
+                                {hol.label} 기준 · {y}년 {yw}주차({weekRangeLabel(y, yw)})
+                              </div>
+                            )}
                             {cell ? (
                               <>
                                 <div className="mb-1 text-[11px] text-slate-400">패션 랭킹 기사 {cell.count}건</div>
@@ -290,8 +303,15 @@ export default function PlannerTab() {
                       </td>
                       <td className="px-3 py-3">
                         {nRep > 0 ? (
-                          <button onClick={() => setPickWeek(w)} className="rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50">
-                            기자 {nRep}명 보기
+                          <button
+                            onClick={() => {
+                              setShowAllRep(false);
+                              setPickWeek(w);
+                            }}
+                            title={`이 주 키워드를 다룬 기자 전체 ${nRep}명 중 상위 ${Math.min(TOP_REPORTERS, nRep)}명`}
+                            className="rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+                          >
+                            추천 기자 {Math.min(TOP_REPORTERS, nRep)}명
                           </button>
                         ) : (
                           <span className="text-xs text-slate-300">—</span>
@@ -300,7 +320,13 @@ export default function PlannerTab() {
                       <td className="px-3 py-2">
                         <div className="grid grid-cols-2 gap-1">
                           <input value={p.topic} onChange={(e) => setField(w, "topic", e.target.value)} placeholder="알리기 소재" className="col-span-2 rounded border border-slate-200 px-2 py-1 text-xs focus:border-emerald-400 focus:outline-none" />
-                          <input value={p.brand} onChange={(e) => setField(w, "brand", e.target.value)} placeholder="브랜드" className="rounded border border-slate-200 px-2 py-1 text-xs focus:border-emerald-400 focus:outline-none" />
+                          <select value={p.brand} onChange={(e) => setField(w, "brand", e.target.value)} className={`rounded border border-slate-200 px-1 py-1 text-xs focus:border-emerald-400 focus:outline-none ${p.brand ? "" : "text-slate-400"}`}>
+                            <option value="">브랜드</option>
+                            {p.brand && !ALL_PLAN_BRANDS.some((b) => b.name === p.brand) && <option value={p.brand}>{p.brand} (예전 입력)</option>}
+                            {ALL_PLAN_BRANDS.map((b) => (
+                              <option key={b.name} value={b.name}>{b.name}</option>
+                            ))}
+                          </select>
                           <input value={p.owner} onChange={(e) => setField(w, "owner", e.target.value)} placeholder="담당" className="rounded border border-slate-200 px-2 py-1 text-xs focus:border-emerald-400 focus:outline-none" />
                           <input value={p.memo} onChange={(e) => setField(w, "memo", e.target.value)} placeholder="메모 (기자·앵글 등)" className="col-span-2 rounded border border-slate-200 px-2 py-1 text-xs focus:border-emerald-400 focus:outline-none" />
                         </div>
@@ -322,7 +348,7 @@ export default function PlannerTab() {
               <div className="flex-1">
                 <h2 className="text-lg font-bold">2027년 {pickWeek}주차 추천 기자</h2>
                 <p className="text-xs text-slate-500">
-                  이 주 키워드({weekKeywords(pickWeek).join(", ")})로 패션 랭킹 기사를 낸 기자 · 겹치는 키워드 많은 순 → 점수순
+                  이 주 키워드({weekKeywords(pickWeek).join(", ")})로 패션 랭킹 기사를 낸 기자 · 겹치는 키워드 많은 순 → 산업·유통형 기자 → 점수순 · 상위 {TOP_REPORTERS}명 (전체 {pickedAll.length}명)
                 </p>
               </div>
               <button onClick={() => setPickWeek(null)} className="rounded-md px-2 py-1 text-slate-400 hover:bg-slate-100">✕</button>
@@ -335,6 +361,7 @@ export default function PlannerTab() {
                     <div className="min-w-0 flex-1">
                       <div>
                         <span className="font-semibold">{r.name}</span> <span className="text-sm text-slate-500">{r.pressName}</span>
+                        <span className="ml-1"><KindBadge r={r} /></span>
                         <span className="ml-2 text-xs text-slate-400">{r.score}점 · 랭킹 {r.count}건</span>
                       </div>
                       <div className="mt-1 flex flex-wrap gap-1">
@@ -347,6 +374,11 @@ export default function PlannerTab() {
                 </li>
               ))}
             </ul>
+            {pickedAll.length > TOP_REPORTERS && (
+              <button onClick={() => setShowAllRep((v) => !v)} className="w-full border-t border-slate-100 px-5 py-3 text-center text-xs text-slate-500 hover:bg-slate-50">
+                {showAllRep ? `상위 ${TOP_REPORTERS}명만 보기` : `더 보기 (최대 30명 / 전체 ${pickedAll.length}명)`}
+              </button>
+            )}
           </div>
         </div>
       )}

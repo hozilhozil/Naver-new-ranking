@@ -41,6 +41,26 @@ export function weekRangeLabel(year: number, week: number) {
   return `${mon.slice(5).replace("-", ".")}~${sun.slice(5).replace("-", ".")}`;
 }
 
+/**
+ * 명절(설·추석)은 해마다 주차가 달라 같은 주차끼리 비교하면 어긋남.
+ * 기준 연도 주차가 명절 ±3주 안이면, 비교 연도에서는 그 해 명절 기준 같은 거리(D-N주)의 주차를 돌려줌.
+ */
+const HOLIDAYS = ["설날", "추석"];
+export function holidayAlignedWeek(baseYear: number, week: number, otherYear: number): { week: number; label: string } | null {
+  const baseHol = eventsOfYear(baseYear).filter((e) => HOLIDAYS.includes(e.name));
+  for (const h of baseHol) {
+    const hw = isoWeek(h.date).week;
+    const d = week - hw;
+    if (Math.abs(d) > 3) continue;
+    const other = eventsOfYear(otherYear).find((e) => e.name === h.name);
+    if (!other) return null;
+    const ow = isoWeek(other.date).week + d;
+    const name = h.name === "설날" ? "설" : h.name;
+    return { week: ow, label: d === 0 ? `${name} 주` : `${name} D${d < 0 ? "-" : "+"}${Math.abs(d)}주` };
+  }
+  return null;
+}
+
 /** 주차가 속한 달(목요일 기준) */
 export const weekMonth = (year: number, week: number) =>
   +fmt(new Date(toDate(weekMonday(year, week)).getTime() + 3 * DAY)).slice(5, 7);
@@ -314,6 +334,19 @@ export function angleStats(rows: Enriched[]): AngleStat[] {
 }
 
 /* ================= 7. 기자 점수 ================= */
+/* 기자 기사 유형 — 대문·면탑용 기획기사는 '산업·유통'형 기자에게 맞음 */
+export const REPORTER_KINDS = ["산업·유통", "명품", "화보·연예·라이프", "영상"] as const;
+export type ReporterKind = (typeof REPORTER_KINDS)[number];
+const KIND_ENT = /화보|셀럽|배우|아이돌|걸그룹|보이그룹|가수|공항패션|공항|착용|스타일링|룩북|앰배서더|레드카펫|시상식|드라마|예능|컴백|열애|결혼식|여사|영부인|화제의 패션|헤어|메이크업|다이어트|몸매|헬스/;
+const KIND_ENT_CORNER = /화보|포토|스타|연예|셀럽|헬스|뷰티|헤어|패션 ?피플|룩|코디|★/;
+const KIND_LUX = /명품|럭셔리|하이엔드|오픈런|리셀|가방값|백 가격/;
+export function articleKind(a: Pick<Enriched, "title" | "corners" | "brands">): ReporterKind {
+  if (a.corners.some((c) => /영상|숏폼|비디오/.test(c)) || /\[영상\]|\(영상\)/.test(a.title)) return "영상";
+  if (a.corners.some((c) => KIND_ENT_CORNER.test(c)) || KIND_ENT.test(a.title)) return "화보·연예·라이프";
+  if (KIND_LUX.test(a.title) || a.brands.some((b) => BRAND_GROUP_OF[b] === "명품")) return "명품";
+  return "산업·유통";
+}
+
 export type Reporter = {
   id: string; // '홍길동|언론사코드'
   name: string;
@@ -333,6 +366,8 @@ export type Reporter = {
   tone: Record<Tone, number>;
   elandTone: Record<Tone, number>; // 이랜드 브랜드 기사 논조
   weekday: number[]; // 일~토
+  kinds: Record<ReporterKind, number>; // 기사 유형별 건수
+  kind: ReporterKind; // 가장 많이 쓴 유형
   articles: Enriched[];
 };
 
@@ -358,6 +393,7 @@ export function reporterRanking(rows: Enriched[], lastDate: string): Reporter[] 
     const tone: Record<Tone, number> = { pos: 0, neg: 0, neu: 0 };
     const elandTone: Record<Tone, number> = { pos: 0, neg: 0, neu: 0 };
     const weekday = [0, 0, 0, 0, 0, 0, 0];
+    const kinds = Object.fromEntries(REPORTER_KINDS.map((k) => [k, 0])) as Record<ReporterKind, number>;
     let score = 0;
     for (const a of arts) {
       a.keywords.forEach((k) => !(k in BRAND_GROUP_OF) && !isRiskWord(k) && kw.set(k, (kw.get(k) ?? 0) + 1));
@@ -366,6 +402,7 @@ export function reporterRanking(rows: Enriched[], lastDate: string): Reporter[] 
       tone[a.tone]++;
       if (a.brands.some((b) => BRAND_GROUP_OF[b] === "이랜드")) elandTone[a.tone]++;
       weekday[toDate(a.date).getUTCDay()]++;
+      kinds[articleKind(a)]++;
       // 순위가 높을수록, 구독자 많은 매체일수록, 최근일수록 높은 점수
       score += (11 - a.rank) * mediaWeight(a.pressName) * (a.date >= recentFrom ? 1.5 : 1);
     }
@@ -395,6 +432,8 @@ export function reporterRanking(rows: Enriched[], lastDate: string): Reporter[] 
       tone,
       elandTone,
       weekday,
+      kinds,
+      kind: REPORTER_KINDS.reduce((best, k) => (kinds[k] > kinds[best] ? k : best), "산업·유통" as ReporterKind),
       articles: sorted,
     });
   }
@@ -412,5 +451,10 @@ export function reportersForKeywords(reporters: Reporter[], keywords: string[]):
   return reporters
     .map((r) => ({ ...r, matched: [...new Set(r.articles.flatMap((a) => a.keywords.filter((k) => set.has(k))))] }))
     .filter((r) => r.matched.length > 0)
-    .sort((a, b) => b.matched.length - a.matched.length || b.score - a.score);
+    .sort(
+      (a, b) =>
+        b.matched.length - a.matched.length ||
+        Number(b.kind === "산업·유통") - Number(a.kind === "산업·유통") || // 기획기사는 산업·유통형 기자 먼저
+        b.score - a.score
+    );
 }
